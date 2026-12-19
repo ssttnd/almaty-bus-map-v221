@@ -1007,12 +1007,12 @@ function loadTile(key){
   tileCache.set(key,tile);
   return tile;
 }
-function streetTiles(){
+function streetTiles(context=ctx,pad=0,cacheOnly=false){
   if(!navigator.onLine) return 'offline';
   const tileIdeal=Math.log2(360*81000*scale*ratio/256);
   // On a settled high-density screen avoid enlarging a low-resolution tile.
   // During a gesture keep the ordinary tile policy and existing fast fallback.
-  const zoom=Math.max(8,Math.min(19,highDensityTouch.matches&&!zoomTimer&&!drag?Math.ceil(tileIdeal-.12):Math.round(tileIdeal)));
+  const zoom=Math.max(8,Math.min(19,highDensityTouch.matches&&(!zoomTimer||cacheOnly)&&!drag?Math.ceil(tileIdeal-.12):Math.round(tileIdeal)));
   const lon=x=>76+x/81000;
   const lat=y=>43.6-y/111000;
   const tileX=(x,n)=>Math.floor((lon(x)+180)/360*n);
@@ -1022,16 +1022,17 @@ function streetTiles(){
     const n=2**z;
     const [left,top]=screen((x/n*360-256)*81000,wy(y,n));
     const [right,bottom]=screen(((x+1)/n*360-256)*81000,wy(y+1,n));
-    return [left,top,right-left,bottom-top];
+    return [left+pad,top+pad,right-left,bottom-top];
   };
   const n=2**zoom;
-  const firstX=Math.max(0,tileX(cx-width/(2*scale),n)), lastX=Math.min(n-1,tileX(cx+width/(2*scale),n));
-  const firstY=Math.max(0,tileY(cy-height/(2*scale),n)), lastY=Math.min(n-1,tileY(cy+height/(2*scale),n));
+  const firstX=Math.max(0,tileX(cx-(width/2+pad)/scale,n)), lastX=Math.min(n-1,tileX(cx+(width/2+pad)/scale,n));
+  const firstY=Math.max(0,tileY(cy-(height/2+pad)/scale,n)), lastY=Math.min(n-1,tileY(cy+(height/2+pad)/scale,n));
   const ready=[],fallback=new Map();
   let missing=false;
   for(let y=firstY;y<=lastY;y++)for(let x=firstX;x<=lastX;x++){
-    const tile=loadTile(zoom+'/'+x+'/'+y);
-    if(tile.image){ready.push([x,y,tile.image]);continue;}
+    const key=zoom+'/'+x+'/'+y;
+    const tile=cacheOnly?tileCache.get(key):loadTile(key);
+    if(tile?.image){ready.push([x,y,tile.image]);continue;}
     // Until the tile arrives, stretch an already loaded parent tile over its place.
     let found=false;
     for(let up=1;up<=4&&zoom-up>=0;up++){
@@ -1042,19 +1043,20 @@ function streetTiles(){
     if(!found) missing=true;
   }
   // Prefetch one ring of tiles around the view so panning reveals ready tiles.
-  for(let y=firstY-1;y<=lastY+1;y++)for(let x=firstX-1;x<=lastX+1;x++){
+  if(!cacheOnly)for(let y=firstY-1;y<=lastY+1;y++)for(let x=firstX-1;x<=lastX+1;x++){
     if(x<0||y<0||x>=n||y>=n||(x>=firstX&&x<=lastX&&y>=firstY&&y<=lastY)) continue;
     loadTile(zoom+'/'+x+'/'+y);
   }
-  while(tileCache.size>500)tileCache.delete(tileCache.keys().next().value);
+  while(!cacheOnly&&tileCache.size>500)tileCache.delete(tileCache.keys().next().value);
   if(!ready.length&&!fallback.size) return 'offline';
-  if(missing) cachedOfflineBasemap();
-  for(const [z,x,y,image] of fallback.values()) ctx.drawImage(image,...rect(z,x,y));
+  if(cacheOnly===2)return missing?'partial':fallback.size?'mixed':'online';
+  if(missing&&!cacheOnly) cachedOfflineBasemap();
+  for(const [z,x,y,image] of fallback.values()) context.drawImage(image,...rect(z,x,y));
   for(const [x,y,image] of ready){
     const [left,top,w,h]=rect(zoom,x,y);
-    ctx.drawImage(image,left,top,w+.4,h+.4);
+    context.drawImage(image,left,top,w+.4,h+.4);
   }
-  return missing||fallback.size?'mixed':'online';
+  return cacheOnly&&missing?'partial':missing||fallback.size?'mixed':'online';
 }
 // Axis graph view: only the simplified street axes, their nodes and the
 // collapsed interchanges / rings (routes and stops hidden).
@@ -1265,7 +1267,10 @@ function toggle(route,solo=false) {
 }
 function details() {
   const panel=el('details'); panel.replaceChildren();
-  if(activeStop||activeRibbon||focus)showDock('info');else if(el('mapPanel').dataset.view==='info')showDock('');
+  const panelView=el('mapPanel').dataset.view;
+  if(panelView!=='routes'&&panelView!=='settings'){
+    if(activeStop||activeRibbon||focus)showDock('info');else if(panelView==='info')showDock('');
+  }
   if(activeStop||activeRibbon||focus){
     const close=button('×',()=>{
       if(activeStop||activeRibbon){activeStop=activeRibbon=null;details();render();}
@@ -1474,10 +1479,13 @@ function liveRouteView(style){
   }
   return null;
 }
+function routeLayerKey(){
+  return window.LG_LEVEL+"|"+el('gapMode').value+"|"+el('allTurns').checked+"|"+el('lanes').checked+'|'+el('showStops').checked+'|'+el('showArrows').checked+'|'+el('showTerminalBadges').checked+'|'+[...selected].join(',');
+}
 function cachedRoutes(){
   // Terminal cut-outs never erase the base map, including during live zoom.
   const pad=zoomTimer?Math.min(225,Math.max(110,Math.ceil(Math.max(width,height)*.15))):dragPadding();
-  const style=window.LG_LEVEL+"|"+el('gapMode').value+"|"+el('allTurns').checked+"|"+el('lanes').checked+'|'+el('showStops').checked+'|'+el('showArrows').checked+'|'+el('showTerminalBadges').checked+'|'+[...selected].join(',');
+  const style=routeLayerKey();
   let view=zoomTimer&&liveRouteView(style);
   if(!view){
     view=cachedView(routeViews,pad,style,(context,margin)=>{
@@ -1693,12 +1701,142 @@ function draw() {
     ctx.fillStyle='#122620';ctx.fillText(highlighted[2],x+9,y-8);
   }
 }
-function render(){if(!frame) frame=requestAnimationFrame(draw);}
+let zoomAnchor=null,zoomSprite=null,zoomTexture=null,zoomFade=null,zoomEase=false;
+function zoomLayerKey(){
+  return routeLayerKey()+'|'+el('showBasemap').checked+'|'+el('forceOffline').checked+'|'+el('veil').value;
+}
+function clearZoomSprite(){
+  zoomFade?.cancel();zoomFade=null;
+  if(zoomTexture){zoomTexture.hidden=true;zoomTexture.style.display='none';}
+  zoomSprite=null;
+}
+function buildZoomSprite(anchor,key){
+  const {x,y,z}=anchor;
+  const route=routeViews.find(v=>v.viewWidth===width&&v.viewHeight===height&&v.style===routeLayerKey()&&
+    Math.abs(v.x-x)*z+(width-v.sizeX*z/v.scale)/2<=0&&
+    Math.abs(v.y-y)*z+(height-v.sizeY*z/v.scale)/2<=0);
+  if(!route)return null;
+  // The preview is one overscanned frame. Wheel/pinch only move its DOM
+  // transform; the exact renderer redraws once at the settled camera.
+  const f=z/route.scale;
+  const maxPad=Math.min((route.sizeX*f-width)/2-Math.abs(route.x-x)*z,
+                        (route.sizeY*f-height)/2-Math.abs(route.y-y)*z);
+  if(maxPad<24)return null;
+  let pad=Math.floor(Math.min(maxPad,Math.max(width,height)*.42,420));
+  const online=onlineBasemap&&!el('forceOffline').checked;
+  const readyOffline=n=>offlineViews.find(v=>{
+    if(v.incomplete||v.style!=='shapes|'+el('veil').value)return false;
+    const k=z/v.scale;
+    return (v.sizeX*k-width)/2-Math.abs(v.x-x)*z>=n-.5&&
+           (v.sizeY*k-height)/2-Math.abs(v.y-y)*z>=n-.5;
+  });
+  if(el('showBasemap').checked&&!readyOffline(pad)){
+    if(online){
+      const saved=[cx,cy,scale];cx=x;cy=y;scale=z;
+      try {
+        const next=[pad,Math.min(160,pad),Math.min(80,pad),0].find(n=>{
+          const s=streetTiles(null,n,2);return s==='online'||s==='mixed'||readyOffline(n);
+        });
+        if(next===undefined)return null;
+        pad=next;
+      } finally {[cx,cy,scale]=saved;}
+    } else {
+      const next=[Math.min(150,pad),Math.min(80,pad),0].find(readyOffline);
+      if(next===undefined)return null;
+      pad=next;
+    }
+  }
+  const w=width+2*pad,h=height+2*pad,density=Math.min(ratio,1.3,Math.sqrt(3200000/(w*h)));
+  if(!zoomTexture){
+    zoomTexture=document.createElement('canvas');
+    zoomTexture.id='zoomSurface';zoomTexture.hidden=true;
+    zoomTexture.setAttribute('aria-hidden','true');
+    zoomTexture.style.cssText='position:absolute;left:0;top:0;pointer-events:none;transform-origin:0 0;will-change:transform;display:none';
+    canvas.after(zoomTexture);
+  }
+  zoomTexture.width=Math.round(w*density);zoomTexture.height=Math.round(h*density);
+  zoomTexture.style.width=w+'px';zoomTexture.style.height=h+'px';
+  const out=zoomTexture.getContext('2d',{alpha:false});
+  out.setTransform(density,0,0,density,0,0);
+  out.fillStyle='#f2f4ee';out.fillRect(0,0,w,h);
+  const place=v=>{
+    const k=z/v.scale;
+    return [(v.x-x)*z+(w-v.sizeX*k)/2,(v.y-y)*z+(h-v.sizeY*k)/2,v.sizeX*k,v.sizeY*k];
+  };
+  if(el('showBasemap').checked){
+    const offline=readyOffline(pad);
+    if(offline){
+      out.drawImage(offline.canvas,...place(offline));
+      const labels=labelViews.find(v=>v.x===offline.x&&v.y===offline.y&&v.scale===offline.scale);
+      if(labels)out.drawImage(labels.canvas,...place(labels));
+    }
+    let source='offline';
+    if(onlineBasemap&&!el('forceOffline').checked){
+      const saved=[cx,cy,scale];cx=x;cy=y;scale=z;
+      try {source=streetTiles(out,pad,true);}
+      finally {[cx,cy,scale]=saved;}
+    }
+    if(!offline&&(source==='offline'||source==='partial'))return null;
+    if(source!=='offline'){
+      const veil=+el('veil').value;
+      if(veil>0){out.fillStyle='rgba(246,247,243,'+veil+')';out.fillRect(0,0,w,h);}
+    }
+  }
+  out.drawImage(route.canvas,...place(route));
+  return {x,y,z,w,h,pad,key,visual:[-pad,-pad,1],last:0};
+}
+function renderFrame(t=performance.now()){
+  frame=0;
+  if(zoomTimer&&zoomAnchor&&!drag&&!pinned&&!activeStop&&!el('showAxes').checked&&!el('showTermini').checked){
+    const key=zoomLayerKey();
+    if(!zoomSprite&&!zoomAnchor.tried){
+      zoomAnchor.tried=true;
+      zoomSprite=buildZoomSprite(zoomAnchor,key);
+    }
+    if(zoomSprite?.key===key){
+      const {x,y,z,w,h}=zoomSprite,f=scale/z;
+      const left=(x-cx)*scale+(width-w*f)/2,top=(y-cy)*scale+(height-h*f)/2;
+      if(f<=1.58&&left<=.1&&top<=.1&&left+w*f>=width-.1&&top+h*f>=height-.1){
+        const p=zoomSprite,prev=p.visual;
+        const dt=p.last?Math.min(40,t-p.last):17;
+        const smooth=zoomEase&&!matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const a=smooth?1-Math.exp(-dt/35):1;
+        p.last=t;
+        const final=[left,top,f];
+        p.visual=prev.map((v,i)=>v+(final[i]-v)*a);
+        const [l0,t0,s0]=p.visual;
+        zoomTexture.style.transform='translate3d('+l0+'px,'+t0+'px,0) scale('+s0+')';
+        zoomTexture.hidden=false;zoomTexture.style.display='block';
+        if(smooth&&Math.max(Math.abs(left-l0),Math.abs(top-t0),Math.abs(f-s0)*Math.max(width,height))>.7)
+          frame=requestAnimationFrame(renderFrame);
+        return;
+      }
+      clearZoomSprite();
+      draw();
+      zoomAnchor={x:cx,y:cy,z:scale};
+      return;
+    }
+  }
+  if(!zoomTimer&&zoomSprite&&zoomTexture&&!zoomTexture.hidden&&
+     !matchMedia('(prefers-reduced-motion: reduce)').matches&&zoomTexture.animate){
+    const texture=zoomTexture;
+    zoomSprite=null;
+    draw();
+    zoomFade=texture.animate([{opacity:1},{opacity:0}],{duration:85,easing:'ease-out',fill:'forwards'});
+    const animation=zoomFade;
+    animation.onfinish=()=>{if(zoomFade===animation)clearZoomSprite();};
+    return;
+  }
+  if(!zoomFade)clearZoomSprite();
+  draw();
+}
+function render(){if(!frame) frame=requestAnimationFrame(renderFrame);}
 function finishZoom(){
-  zoomTimer=0;
+  zoomTimer=0;zoomAnchor=null;
   render();
 }
 function resize(){
+  clearZoomSprite();zoomAnchor=null;
   const first=width===1;
   const previousRatio=ratio;
   width=stage.clientWidth;height=stage.clientHeight;
@@ -1712,15 +1850,18 @@ function resize(){
     } else fit(false,true);
   } else render();
 }
-function zoom(f,x=width/2,y=height/2,live=false){
+function zoom(f,x=width/2,y=height/2,live=false,soften=false){
   el('hint').style.display='none';hoverTurn=null;
   const newScale=Math.min(3,Math.max(.002,scale*f));
+  if(newScale===scale)return;
+  if(live&&!zoomTimer){clearZoomSprite();zoomAnchor={x:cx,y:cy,z:scale};}
+  zoomEase=soften;
   cx+=(x-width/2)*(1/scale-1/newScale);
   cy+=(y-height/2)*(1/scale-1/newScale);
   scale=newScale;
   if(live){
     clearTimeout(zoomTimer);
-    zoomTimer=setTimeout(finishZoom,100);
+    zoomTimer=setTimeout(finishZoom,128);
   }
   render();
 }
@@ -1750,6 +1891,7 @@ function hitRibbon(x,y){
   ctx.restore();return match;
 }
 canvas.addEventListener('pointerdown',e=>{
+  if(zoomTimer&&e.pointerType!=='touch'){clearTimeout(zoomTimer);zoomTimer=0;zoomAnchor=null;clearZoomSprite();draw();}
   setHoverTurn(null);el('hint').style.display='none';
   canvas.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY,cx,cy,false];
 });
@@ -1790,7 +1932,7 @@ canvas.addEventListener('pointerup',e=>{
       if(ribbon) activeRibbon=Object.assign([...ribbon.routes].sort(byNumber),{kind:ribbon.kind,key:ribbon.key});
     }
     if(activeStop||activeRibbon){
-      el('search').value='';list();document.querySelector('aside').scrollTop=0;
+      el('search').value='';list();if(el('mapPanel').dataset.view==='info')el('mapPanel').scrollTop=0;
     }
     details();render();
   }
@@ -1799,7 +1941,7 @@ canvas.addEventListener('pointerup',e=>{
 stage.addEventListener('wheel',e=>{
   e.preventDefault();
   const bounds=stage.getBoundingClientRect();
-  zoom(Math.exp(-e.deltaY*.0015),e.clientX-bounds.left,e.clientY-bounds.top,true);
+  zoom(Math.exp(-e.deltaY*.0015),e.clientX-bounds.left,e.clientY-bounds.top,true,true);
 },{passive:false});
 el('search').oninput=()=>{list();showDock('routes');el('routeList').scrollTop=0;};
 el('search').onkeydown=e=>{
@@ -1849,7 +1991,7 @@ document.addEventListener('keydown',e=>{
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();el('search').focus();}
 });
 document.addEventListener('pointerdown',e=>{
-  if(!dockPanel.hidden&&!e.target.closest('#dock,#mapPanel'))showDock('');
+  if(dockPanel.dataset.view==='info'&&!e.target.closest('#dock,#mapPanel'))showDock('');
 });
 
 const dock=el('dock');
