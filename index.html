@@ -2700,8 +2700,11 @@ Microsoft TypeScript runtime helpers: Apache-2.0
     }
     const places=[];
     for(const s of [...spots.values()].sort((a,b)=>b.routes.size-a.routes.size)){
-      let p=places.find(p=>Math.hypot(p.x-s.x,p.y-s.y)<JOIN);
-      if(!p)places.push(p={x:s.x,y:s.y,name:s.name,at:new Map()});
+      // Tulebayeva (228) is a separate boarding point, not the terminal
+      // cluster towards Kunaeva across the next blocks.
+      const separate=s.routes.has('228')&&Math.hypot(s.x-76675,s.y-37281)<15;
+      let p=places.find(p=>!p.separate&&!separate&&Math.hypot(p.x-s.x,p.y-s.y)<JOIN);
+      if(!p)places.push(p={x:s.x,y:s.y,name:s.name,at:new Map(),separate});
       for(const r of s.routes)if(!p.at.has(r))p.at.set(r,[s.x,s.y]);
     }
     const chains=new Map();
@@ -2782,7 +2785,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       return onward(r,2*a.i+end).length&&rest+beyond(r,2*a.i+end)>=500;
     })));
     // Termini of neighbouring places count as "nearby" for a shared line.
-    for(const a of anchors)a.near=anchors.filter(b=>b!==a&&Math.hypot(a.place.x-b.place.x,a.place.y-b.place.y)<400);
+    for(const a of anchors)a.near=anchors.filter(b=>b!==a&&!a.place.separate&&!b.place.separate&&Math.hypot(a.place.x-b.place.x,a.place.y-b.place.y)<400);
     return anchors;
   })();
 
@@ -2944,7 +2947,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       const STOP_REACH=joint&&js.length>1?60:20;   // metres; a stub needs more choice
       const lo=g.F[0],hi=Math.max(lo,L-g.F[1]);
       const trim=full.some(j=>j.trim);
-      const at0=(a.end===null||full.some(j=>j.inline))?Math.max(lo,Math.min(hi,a.frac*L)):!trim?a.end?hi:lo:
+      const at0=(a.end===null||a.place.separate||full.some(j=>j.inline))?Math.max(lo,Math.min(hi,a.frac*L)):!trim?a.end?hi:lo:
         shortStop(a,g,unit);
       if(full.length){
         // Neighbours that end together share one bar; only a line that runs on
@@ -3149,18 +3152,19 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         branches:best.branches.map(b=>({shape:b.shape,sides:b.sides,halo:b.halo,line:b.line,clear:b.clear,w:b.k.w,color:b.k.j.l.color,routes:b.k.j.routes}))});
       }
     }
-    // 228 already belongs to the Kunaeva place within JOIN. Its lane may
-    // pick another anchor inside that place, but the shared mark owns the
-    // route label, even if that other anchor is outside the viewport.
-    const shared=termPlaces.find(({place})=>place.at.has('228')&&place.at.has('42')&&place.at.has('71'))?.place;
+    // The two central termini share one schematic mark at Tulebayeva.
+    // The raw boarding points (including Valikhanova) stay independent.
+    const shared=termPlaces.find(({place})=>place.separate&&place.at.has('228'))?.place;
+    const moved=[['133',76965,37254],['63',77153,37291]];
     if(shared&&(!selected.size||selected.has('228'))){
-      const group=out.find(t=>t.name===shared.name&&t.routes.some(r=>r==='42'||r==='71'||r==='117'));
-      if(group){
-        if(!group.routes.includes('228'))group.routes.push('228');
+      const group=out.find(t=>t.name===shared.name&&t.routes.includes('228'));
+      for(const [r,x,y] of moved){
+        if(selected.size&&!selected.has(r)||!terminals.get(r)?.some(t=>Math.hypot(t[2]-x,t[3]-y)<12))continue;
+        if(group&&!group.routes.includes(r))group.routes.push(r);
         for(let i=out.length;i--;){
           const t=out[i];
-          if(t===group||t.name!==group.name||!t.routes.includes('228'))continue;
-          t.routes=t.routes.filter(r=>r!=='228');
+          if(t===group||!t.routes.includes(r)||Math.hypot(t.x/scale-x,t.y/scale-y)>=250)continue;
+          t.routes=t.routes.filter(q=>q!==r);
           if(!t.routes.length)out.splice(i,1);
         }
       }
