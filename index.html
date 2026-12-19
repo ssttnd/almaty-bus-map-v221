@@ -3616,14 +3616,15 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       const halves=[tips(terminal.westTail,1),tips(terminal.eastTail,-1)];
       const items=halves.flat();
       // For concentric quarter circles, the lane spacing on the stem
-      // is exactly the spacing on the approach. Only the gap between
-      // the two independent bundles is new: the project's layout GAP.
-      const gap=unit*.34;
+      // is exactly the spacing on the approach. Where the two turns
+      // meet, reserve neighbouring full-width slots as in space_runs:
+      // PITCH = width(9) + MIN_GAP, not the minimum edge clearance.
+      const slotPitch=famW(9)+unit*.27;
       let s=0;
       for(let i=0;i<items.length;i++){
         const a=items[i],b=items[i-1];
         a.t=local(a.q,v);
-        if(b)s+=a.dir===b.dir?Math.abs(a.t-b.t):(a.l.w+b.l.w)/2+gap;
+        if(b)s+=a.dir===b.dir?Math.abs(a.t-b.t):slotPitch;
         a.s=s;
       }
       const lo=-items[0].l.w/2,hi=s+items.at(-1).l.w/2,mid=(lo+hi)/2,span=hi-lo;
@@ -3661,7 +3662,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         const routes=tracks.flatMap(p=>p.routes),[x,y]=point(0,depth);
         linkPaths.push({path:bar,w:w+4,routes,color:'#173d40',kind:'Конечная'});
         blocks.push({x,y,routes,bars:1,name:'Мкр. Горный гигант',tap,along:u,normal:v,
-          corner:terminal.junction.map(p=>p*scale),circles,unit});
+          corner:terminal.junction.map(p=>p*scale),circles,unit,slotPitch});
       }
       if(scale>=.5){
         const r=Math.min(2.5,unit*.23);
