@@ -88,7 +88,7 @@ input[type=range]{vertical-align:middle}
 <div id="results"></div>
 <section id="details"></section>
 <div id="routeList" aria-label="Маршруты"></div>
-<details id="settings"><summary>Слои и оформление</summary><fieldset><label id="axesToggle" hidden><input id="showAxes" type="checkbox"> Оси улиц (только граф)</label><label id="axesRampsToggle" hidden><input id="axesRamps" type="checkbox"> Исходные съезды OSM</label><label><input id="lanes" type="checkbox"> Отдельные полосы маршрутов</label><label><input id="allTurns" type="checkbox"> Все повороты на пересечениях</label><label><input id="showStops" type="checkbox" checked> Показать остановки</label><label><input id="showBasemap" type="checkbox" checked> Подложка</label><label id="offlineToggle" hidden><input id="forceOffline" type="checkbox"> Автономная подложка вместо OSM</label><label>Приглушить подложку<input id="veil" type="range" min="0" max="0.85" step="0.05" value="0.45"></label></fieldset></details>
+<details id="settings"><summary>Слои и оформление</summary><fieldset><label id="axesToggle" hidden><input id="showAxes" type="checkbox"> Оси улиц (только граф)</label><label id="axesRampsToggle" hidden><input id="axesRamps" type="checkbox"> Исходные съезды OSM</label><label><input id="lanes" type="checkbox"> Отдельные полосы маршрутов</label><label><input id="allTurns" type="checkbox"> Все повороты на пересечениях</label><label><input id="showArrows" type="checkbox" checked> Стрелки направления</label><label><input id="showStops" type="checkbox" checked> Показать остановки</label><label><input id="showBasemap" type="checkbox" checked> Подложка</label><label id="offlineToggle" hidden><input id="forceOffline" type="checkbox"> Автономная подложка вместо OSM</label><label>Приглушить подложку<input id="veil" type="range" min="0" max="0.85" step="0.05" value="0.45"></label></fieldset></details>
 <div id="ribbonLegend"><span>Маршрутов в ленте на участке</span><ul id="ribbonWidths"></ul></div>
 <p class="note">Т — троллейбус<br>Shift + клик оставит один маршрут</p></aside><div id="stage"><button id="collapse" aria-label="Свернуть панель" title="Свернуть панель">◀</button><label id="terminusToggle"><input id="showTermini" type="checkbox"><span aria-hidden="true">◆</span> Конечные</label><canvas id="map" aria-label="Интерактивная карта маршрутов Алматы"></canvas>
 <div id="zoom"><button id="home" title="Центр Алматы" aria-label="Центр Алматы">⌂</button><button id="plus" aria-label="Приблизить">+</button><button id="minus" aria-label="Отдалить">−</button></div>
@@ -375,6 +375,7 @@ function paintAxes(){
     if(scale>.2&&name){ctx.lineWidth=3;ctx.strokeStyle='#fff';ctx.strokeText(name,sx(x)+9,sy(y)-8);ctx.fillStyle='#c2255c';ctx.fillText(name,sx(x)+9,sy(y)-8);} }
 }
 
+const routeArrows = {"edgeCount":1483,"byEdge":{"1":{"99":1},"4":{"128":1,"212":1,"22":1,"226":1,"52":1,"4":1,"44":1,"14":1,"50":1},"5":{"128":-1,"212":-1,"22":-1,"226":-1,"52":-1,"4":-1,"44":-1,"14":-1,"50":-1},"6":{"99":1},"9":{"99":-1},"13":{"132":1},"14":{"130":-1},"15":{"130":1,"132":-1},"23":{"18":-1},"26":{"69":-1,"46":-1,"93":-1,"56":-1},"36":{"130":1},"37":{"70":-1,"87":-1,"124":-1},"38":{"70":1,"130":-1,"87":1,"124":1},"41":{"257":1},"42":{"Т9":-1,"Т19":-1,"13":-1,"117":1,"17":1,"Т11":-1,"29P":1,"71":1,"43":-1,"42":1,"114":-1},"45":{"64":1},"48":{"66":1},"49":{"66":-1},"54":{"70":1,"87":1,"124":1},"55":{"64":-1,"68":-1},"58":{"241":1},"61":{"241":-1},"62":{"128":-1,"212":-1,"22":-1,"226":-1,"52":-1,"4":-1,"44":-1,"14":-1},"63":{"50":-1},"64":{"128":1,"212":1,"22":1,"226":1,"52":1,"4":1,"44":1,"14":1,"50":1},"80":{"258":-1},"82":{"258":1},"86":{"127":-1,"73":-1,"204":-1,"228":-1},"87":{"127":1,"73":1,"204":1},"95":{"29":1,"29P":1},"96":{"29":-1,"29P":-1},"98":{"15":-1},"99":{"15":-1},"100":{"15":1},"101":{"257":-1},"102":{"257":1},"103":{"252":1},"104":{"252":-1},"105":{"130":1},"108":{"130":-1},"109":{"257":-1},"110":{"245":-1,"236":-1,"247":-1},"115":{"135":1},"117":{"Т12":-1},"118":{"69":-1,"46":-1,"93":-1,"56":-1},"119":{"69":1,"46":1,"93":1,"56":1},"126":{"226":1,"250":1},"132":{"130":-1},"133":{"Т12":1},"134":{"130":1,"Т12":-1},"142":{"226":-1,"250":-1},"143":{"20":-1},"144":{"20":1},"149":{"64":1,"68":1},"155":{"Т12":1},"156":{"20":1,"131":1},"157":{"20":1,"131":1},"169":{"20":-1,"131":-1},"171":{"93":1},"172":{"93":-1},"176":{"20":-1},"181":{"79":-1},"182":{"20":-1},"185":{"98":-1},"186":{"98":1},"188":{"Т12":-1},"189":{"Т12":1},"192":{"219":1},"193":{"219":-1},"194":{"20":-1},"195":{"20":-1},"197":{"56":-1},"198":{"Т1":1},"201":{"130":-1,"Т12":1},"202":{"Т12":-1},"215":{"257":-1},"218":{"109":1,"201":1,"105":1},"232":{"20":-1},"244":{"80":-1},"252":{"12":1},"254":{"12":-1},"260":{"98":-1,"86":-1,"32":-1,"28":-1},"261":{"98":-1,"32":-1,"28":-1},"264":{"Т12":-1},"265":{"Т12":-1},"270":{"Т12":-1},"277":{"Т12":1},"287":{"43":1,"114":1},"288":{"86":-1,"32":-1,"79":-1,"231":1,"2":-1,"221":1},"289":{"231":-1,"221":-1},"290":{"98":-1,"127":-1,"73":-1,"117":-1,"204":-1,"71":-1},"291":{"98":1},"301":{"68":1},"303":{"Т1":-1},"305":{"Т1":1},"306":{"Т12":-1},"310":{"Т12":1},"314":{"56":-1},"316":{"56":1},"329":{"20":-1},"346":{"135":-1,"98":1},"347":{"135":1},"348":{"98":-1},"349":{"98":-1},"350":{"66":1},"351":{"66":1},"362":{"18":-1},"363":{"70":-1,"123":-1},"364":{"70":1,"123":1},"365":{"135":-1,"98":1},"370":{"80":-1,"18":-1},"372":{"80":1,"18":1},"377":{"128":-1,"45":-1},"378":{"128":1,"45":1},"380":{"128":-1,"45":-1},"382":{"80":1},"383":{"80":-1},"397":{"99":-1},"401":{"43":-1,"114":-1},"417":{"64":-1,"Т1":-1},"418":{"64":1,"Т1":1},"419":{"64":1,"Т1":1},"420":{"25":-1},"421":{"25":-1},"422":{"25":1},"423":{"70":-1},"424":{"85":-1,"106":-1},"425":{"85":1,"106":1,"70":1},"445":{"70":1},"446":{"85":-1,"106":-1,"70":-1,"99":-1},"447":{"99":1},"449":{"50":-1},"451":{"109":1,"201":1,"105":1},"455":{"99":1,"132":-1},"456":{"132":1},"458":{"241":1,"228":1,"88":1},"459":{"241":-1,"228":-1,"88":-1},"460":{"135":1,"86":1,"32":1,"28":1},"461":{"98":1},"462":{"135":-1,"98":-1,"86":-1,"32":-1,"28":-1},"464":{"51":-1},"466":{"51":1},"469":{"99":1},"475":{"40":1},"477":{"45":1},"478":{"128":1},"484":{"113":1},"485":{"113":-1},"489":{"254":1},"490":{"64":1},"513":{"130":-1},"523":{"50":-1},"525":{"50":1},"535":{"66":1,"245":-1,"236":-1,"247":-1},"537":{"112":1,"67":1,"31":1,"16":1},"538":{"112":-1,"67":-1,"31":-1,"16":-1},"541":{"66":-1,"245":1,"236":1,"247":1},"545":{"112":1,"67":1,"31":1,"245":1,"236":1,"247":1,"16":1},"567":{"Т12":1},"569":{"139":-1},"580":{"Т1":-1},"581":{"64":-1},"582":{"70":1,"123":1},"583":{"70":-1,"123":-1},"603":{"68":1},"604":{"68":-1},"605":{"66":1},"606":{"66":-1},"609":{"80":-1},"610":{"80":-1,"Т7":-1},"611":{"Т7":1},"616":{"25":-1},"620":{"15":1},"621":{"18":1},"623":{"18":-1},"631":{"73":1,"17":-1,"241":-1,"42":-1,"88":-1},"632":{"86":1,"32":1,"231":-1,"2":1,"221":-1},"633":{"254":1},"634":{"257":1,"254":-1},"635":{"245":-1,"236":-1,"247":-1},"636":{"66":1},"659":{"252":-1},"672":{"98":-1},"673":{"98":1},"681":{"112":1},"685":{"112":-1,"209":-1},"686":{"Т9":-1,"112":-1,"209":-1},"687":{"209":1},"688":{"112":1},"689":{"56":1},"696":{"79":1},"705":{"125":1},"706":{"125":-1},"714":{"80":1,"Т12":-1},"715":{"Т12":1},"718":{"Т1":-1},"721":{"127":1,"73":1,"17":-1,"204":1,"241":-1,"88":-1},"722":{"127":-1,"73":-1,"117":1,"17":1,"204":-1,"241":1,"71":1,"42":1,"88":1},"723":{"98":-1,"127":-1,"73":-1,"117":-1,"204":-1,"71":-1},"725":{"64":1},"732":{"25":1},"733":{"25":-1},"738":{"117":-1,"17":-1,"66":1,"71":-1,"42":-1},"739":{"117":1,"17":1,"71":1,"42":1},"746":{"99":1},"747":{"99":-1},"760":{"254":-1},"761":{"257":1},"769":{"112":1},"770":{"99":-1},"784":{"64":-1,"68":-1},"792":{"68":-1},"804":{"12":-1,"99":1},"805":{"12":1,"112":1},"806":{"12":1,"112":1},"817":{"112":1},"818":{"257":1},"820":{"64":-1},"821":{"124":1,"136":1},"822":{"124":-1,"136":-1},"825":{"18":-1},"826":{"Т7":-1,"21":1,"209":1},"827":{"Т7":-1,"21":1,"209":1},"828":{"Т7":1,"21":-1,"209":-1},"830":{"125":-1},"831":{"125":-1},"832":{"125":-1},"833":{"125":1},"839":{"68":1},"854":{"128":-1},"867":{"99":-1},"869":{"99":1},"886":{"98":1},"887":{"98":-1},"888":{"257":1},"889":{"231":-1,"221":-1},"890":{"86":-1,"32":-1,"79":-1,"231":1,"2":-1,"221":1},"897":{"5":-1,"5А":-1,"5Б":-1,"107":-1,"117":1,"17":1,"71":1,"43":-1,"42":1,"114":-1},"906":{"69":1,"46":1,"93":1,"56":1},"910":{"128":-1},"923":{"99":-1},"938":{"124":-1,"136":-1},"944":{"241":1,"228":1,"88":1},"945":{"5":-1,"5А":-1,"5Б":-1,"107":-1,"117":1,"17":1,"71":1,"43":-1,"42":1,"114":-1},"946":{"241":-1,"43":1},"948":{"79":1},"953":{"117":-1,"17":-1,"241":-1,"79":-1,"71":-1,"228":-1,"42":-1,"88":-1},"957":{"50":-1},"961":{"56":-1},"976":{"66":1},"977":{"5":1,"5А":1,"5Б":1,"107":1,"29P":1},"978":{"5":-1,"5А":-1,"5Б":-1,"107":-1},"979":{"29P":-1},"980":{"29P":-1,"43":1,"114":1},"983":{"Т12":1},"987":{"241":1,"43":-1,"114":-1},"988":{"56":-1},"992":{"79":-1},"993":{"86":-1,"32":-1,"231":1,"2":-1,"221":1},"994":{"241":1,"228":1},"1001":{"Т9":1,"Т19":1,"13":1,"Т11":1},"1007":{"56":1},"1008":{"56":-1},"1011":{"51":-1},"1012":{"51":1},"1013":{"Т9":-1,"Т19":-1,"13":-1,"Т11":-1},"1014":{"Т9":1,"Т19":1,"13":1,"117":-1,"17":-1,"Т11":1,"71":-1,"42":-1},"1016":{"13":1},"1018":{"Т9":1,"Т19":1,"13":1,"Т11":1},"1021":{"99":-1},"1029":{"Т9":1,"Т19":1,"13":1,"117":-1,"17":-1,"66":1,"Т11":1,"71":-1,"42":-1},"1034":{"80":1},"1035":{"Т12":-1},"1038":{"80":1,"Т7":1,"18":1},"1040":{"112":-1},"1042":{"Т1":1},"1051":{"135":-1,"86":-1,"32":-1,"28":-1},"1053":{"15":1},"1054":{"15":1},"1065":{"98":-1,"228":1},"1066":{"98":1,"127":1,"73":1,"204":1},"1069":{"113":1},"1070":{"80":1,"113":1},"1071":{"113":-1},"1072":{"98":1},"1073":{"228":-1},"1074":{"125":1},"1075":{"29":1,"29P":1},"1077":{"80":1},"1080":{"29":1,"29P":1},"1090":{"66":-1},"1104":{"66":-1,"43":1,"114":1},"1105":{"66":-1,"43":1,"114":1},"1106":{"29P":1},"1110":{"245":-1,"236":-1,"247":-1},"1117":{"29P":1},"1124":{"112":-1,"67":-1,"31":-1,"16":-1},"1125":{"117":1,"71":1},"1126":{"98":-1,"127":-1,"73":-1,"204":-1},"1128":{"125":-1},"1130":{"228":-1},"1131":{"228":-1},"1139":{"40":-1},"1142":{"80":1,"Т7":1},"1143":{"18":1},"1150":{"15":-1},"1155":{"80":1,"113":1},"1157":{"113":-1},"1160":{"Т12":1},"1165":{"12":1},"1167":{"12":1},"1168":{"12":1},"1169":{"112":-1},"1170":{"Т9":-1,"209":-1},"1173":{"99":1},"1187":{"Т7":1,"21":-1},"1188":{"Т7":-1,"21":1,"209":1},"1190":{"Т9":1,"Т7":1,"21":-1},"1194":{"Т9":1},"1202":{"113":-1},"1207":{"80":-1},"1209":{"50":1},"1216":{"70":-1},"1219":{"130":-1},"1221":{"130":-1},"1224":{"68":-1},"1225":{"68":-1},"1236":{"115":1,"7":1},"1291":{"115":-1,"7":-1},"1292":{"115":-1,"7":-1},"1299":{"80":1},"1300":{"43":1,"114":1},"1305":{"99":1},"1306":{"99":-1},"1308":{"112":-1,"113":-1},"1312":{"Т1":1},"1320":{"20":1},"1325":{"257":1},"1347":{"50":-1},"1358":{"58":-1},"1359":{"58":1},"1362":{"78":1},"1363":{"245":1,"236":1,"247":1},"1368":{"112":1},"1369":{"112":1},"1370":{"112":1},"1371":{"112":1},"1372":{"112":1},"1373":{"113":1},"1374":{"113":1},"1380":{"131":1},"1382":{"139":1},"1383":{"18":1},"1388":{"257":1},"1401":{"58":1},"1405":{"78":1},"1416":{"86":1,"32":1,"231":-1,"2":1,"221":-1},"1419":{"127":1,"73":1,"17":-1,"204":1,"241":-1,"42":-1,"88":-1},"1428":{"109":-1,"201":-1,"105":-1},"1437":{"66":1,"245":-1,"236":-1,"247":-1},"1453":{"20":-1},"1455":{"Т7":1,"21":-1},"1456":{"128":-1},"1462":{"226":1,"250":1},"1465":{"64":-1,"68":-1},"1466":{"64":-1,"68":-1},"1475":{"66":-1,"245":1,"236":1,"247":1},"1477":{"93":1},"1478":{"93":-1}}};
 const el = id => document.getElementById(id);
 const canvas = el('map'), ctx = canvas.getContext('2d'), stage = el('stage');
 const offlineViews=[],routeViews=[],labelViews=[];
@@ -635,7 +636,7 @@ function zoomFactor(s){
   const sp=x=>Math.log1p(Math.exp(ZOOM_SOFT*x))/ZOOM_SOFT;
   return Math.exp(sp(Math.log(s/ZOOM_NEAR))-sp(Math.log(ZOOM_FAR/s)));
 }
-function ribbonLabels(context,candidates,offsetX,offsetY,pad,tier) {
+function ribbonLabels(context,candidates,offsetX,offsetY,pad,tier,arrowBoxes=[]) {
   if(tier===0) return;
   const occupied=new Map(),cell=65;
   const repeated=new Map();
@@ -665,7 +666,7 @@ function ribbonLabels(context,candidates,offsetX,offsetY,pad,tier) {
     const halfHeight=fontSize/2+1;
     const reachX=Math.abs(Math.cos(angle))*span+halfHeight, reachY=Math.abs(Math.sin(angle))*span+halfHeight;
     const box=[x-reachX,y-reachY,x+reachX,y+reachY];
-    let conflict=window.LG_TERMS.blocks.some(b=>
+    let conflict=arrowBoxes.some(([l,t,r,b])=>l<box[2]&&r>box[0]&&t<box[3]&&b>box[1])||window.LG_TERMS.blocks.some(b=>
       b.x+8>box[0]&&b.x-8<box[2]&&b.y+8>box[1]&&b.y-8<box[3]);
     for(let i=col-2;i<=col+2&&!conflict;i++) for(let j=row-2;j<=row+2&&!conflict;j++) {
       conflict=(occupied.get(i+','+j)||[]).some(([l,t,r,b])=>l<box[2]&&r>box[0]&&t<box[3]&&b>box[1]);
@@ -726,7 +727,7 @@ function cachedRoutes(){
     return;
   }
   const pad=dragPadding();
-  const style=window.LG_LEVEL+"|"+el('allTurns').checked+"|"+el('lanes').checked+'|'+el('showStops').checked+'|'+[...selected].join(',');
+  const style=window.LG_LEVEL+"|"+el('allTurns').checked+"|"+el('lanes').checked+'|'+el('showStops').checked+'|'+el('showArrows').checked+'|'+[...selected].join(',');
   const view=cachedView(routeViews,pad,style,(context,margin)=>{
     context.lineCap='round';context.lineJoin='round';
     paintRoutes(context,margin);
@@ -1053,7 +1054,7 @@ el('lanes').onchange=()=>{el('ribbonLegend').hidden=!!selected.size||el('lanes')
 if(data.axes){el('axesToggle').hidden=false;el('axesRampsToggle').hidden=false;}
 el('showAxes').onchange=()=>{el('hint').style.display='none';render();};el('axesRamps').onchange=render;
 el('allTurns').onchange=()=>{setHoverTurn(null);activeRibbon=null;details();render();};
-el('showStops').onchange=render;el('showBasemap').onchange=render;
+el('showStops').onchange=render;el('showBasemap').onchange=render;el('showArrows').onchange=render;
 el('showTermini').onchange=()=>{
   if(!el('showTermini').checked&&activeStop?.terminus)activeStop=null;
   el('hint').style.display='none';details();render();
@@ -3892,7 +3893,63 @@ Microsoft TypeScript runtime helpers: Apache-2.0
     }
     drawnRibbons=perRoute?[]:lanePaths.concat(linkPaths).map(p=>({path:p.path,width:p.w,routes:p.routes,color:p.color,kind:p.kind,key:p.key,trace:p.trace}));
     drawnPaths=perRoute?[...routePaths]:[];
-    if(labels.length) ribbonLabels(context,labels,routeShiftX,routeShiftY,pad,tier);
+    const arrowBoxes=[],visibleArrows=[];
+    window.LG_ARROWS=visibleArrows;
+    // The direction is measured on the ordered CityBus trace, not
+    // inferred from the direction in which a graph edge was stored.
+    if(el('showArrows').checked&&routeArrows.edgeCount===E.length&&scale>=(selected.size?.055:.14)){
+      context.save();
+      context.font='650 9px system-ui';context.textAlign='left';context.textBaseline='middle';
+      const candidates=[];
+      for(const p of lanePaths){
+        const row=routeArrows.byEdge[p.edge];
+        if(!row||terminal?.streets.has(p.edge))continue;
+        const signs=[-1,1].map(dir=>({dir,routes:p.routes.filter(r=>row[r]===dir).sort(byNumber)}))
+          .filter(x=>x.routes.length);
+        if(!signs.length)continue;
+        const line=points(p.ops),cum=cumOf(line),len=cum.at(-1);
+        if(!Number.isFinite(len)||len<28)continue;
+        for(const [j,v] of signs.entries()){
+          const label=v.routes.length!==p.routes.length?v.routes.join(' · '):'';
+          const textWidth=label?context.measureText(label).width:0;
+          const w=label?15+textWidth:12,h=label?12:9;
+          if(len<w+15)continue;
+          const places=signs.length>1?[.33+(.34*j)]:len>350?[.33,.72]:[.55];
+          for(const place of places){
+            const {p:[x,y],n}=at(line,cum,place*len);
+            if(x+routeShiftX< -pad||x+routeShiftX>width+pad||y+routeShiftY< -pad||y+routeShiftY>height+pad)continue;
+            candidates.push({...v,label,w,h,x,y,angle:Math.atan2(-n[0],n[1]),edge:p.edge,color:p.color,len});
+          }
+        }
+      }
+      // Reserve label space only where a mark is actually painted.
+      // Screen-space density keeps the small arrows from forming a hatch.
+      for(const a of candidates.sort((a,b)=>b.len-a.len||a.edge-b.edge||a.dir-b.dir)){
+        if(visibleArrows.length>=Math.max(12,Math.ceil((width+2*pad)*(height+2*pad)/6500)))break;
+        const {x,y,w,h}=a;
+        const rx=Math.abs(Math.cos(a.angle))*w/2+Math.abs(Math.sin(a.angle))*h/2+4;
+        const ry=Math.abs(Math.sin(a.angle))*w/2+Math.abs(Math.cos(a.angle))*h/2+4;
+        const box=[x-rx,y-ry,x+rx,y+ry];
+        if(visibleArrows.some(b=>Math.hypot(x-b.x,y-b.y)<(selected.size?42:64))||
+          blocks.some(b=>Math.hypot(x-b.x,y-b.y)<18))continue;
+        arrowBoxes.push(box);visibleArrows.push(a);
+        context.save();context.translate(x,y);
+        const flip=Math.abs(a.angle)>Math.PI/2?-1:1,dir=a.dir*flip;
+        context.rotate(a.angle+(flip===-1?Math.PI:0));
+        context.fillStyle='#fff';context.beginPath();context.roundRect(-w/2,-h/2,w,h,3);context.fill();
+        context.strokeStyle=a.color;context.lineWidth=1;context.stroke();
+        const color=a.color==='#f2b705'?'#493b16':a.color;
+        const ax=a.label?-w/2+7:0;
+        context.strokeStyle=color;context.lineWidth=1.25;context.lineCap='round';
+        context.beginPath();context.moveTo(ax-3.4*dir,0);context.lineTo(ax+3.2*dir,0);
+        context.lineTo(ax+.65*dir,-2.4);context.moveTo(ax+3.2*dir,0);
+        context.lineTo(ax+.65*dir,2.4);context.stroke();
+        if(a.label){context.fillStyle='#263833';context.fillText(a.label,-w/2+13,.15);}
+        context.restore();
+      }
+      context.restore();
+    }
+    if(labels.length) ribbonLabels(context,labels,routeShiftX,routeShiftY,pad,tier,arrowBoxes);
     context.restore();
   };
 
