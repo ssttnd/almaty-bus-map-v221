@@ -3278,10 +3278,11 @@ Microsoft TypeScript runtime helpers: Apache-2.0
 
   // Shields align to the terminal geometry and extend onto clear map space.
   // Busy terminal throats may use a wider shield where it fits.
+  const terminalSockets=new Map();
   function terminalBadges(context,list,G,pad,lanes,measureOnly=false){
     if(!el('showTerminalBadges').checked)return [];
     // Match the direction arrows' scale curve. Fade out before labels become illegible.
-    const ink=(.48+.52*smooth((scale-.14)/.64))*(1+.22*smooth((scale-.85)/1.15));
+    const ink=(.48+.52*smooth((scale-.14)/.64))*(1+.72*smooth((scale-.64)/1.54));
     const opacity=terminalFade();
     if(!opacity)return [];
     const full=scale>=.82,cap=scale<.30?1:scale<.50?2:3;
@@ -3325,6 +3326,8 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       const groups=new Map();
       for(const r of routes){const c=color(r);if(!groups.has(c))groups.set(c,[]);groups.get(c).push(r);}
       const palette=[...groups.keys()].sort((a,b)=>position.indexOf(a)-position.indexOf(b));
+      const key=[t.edge,t.kind,t.name,routes.join(','),el('gapMode').value,el('lanes').checked].join('|');
+      const socket=terminalSockets.get(key);
       const priority=[];
       for(let i=0;i<routes.length;i++)for(const c of palette)if(groups.get(c)[i])priority.push(groups.get(c)[i]);
       const cell=(label,c)=>({label,c,w:context.measureText(label).width+2*ink});
@@ -3351,6 +3354,10 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       const local=rect(t.x,t.y,455,455),near=tracks.filter(q=>overlaps(q.box,local));
       const adjacent=list.filter(b=>b!==t&&Math.abs(t.x-b.x)<230&&Math.abs(t.y-b.y)<230);
       let best=null;
+      const gapSteps=socket?Array.from({length:51},(_,i)=>i+2):
+        [3,4,5,6,7,8,9,10,12,14,16,19,22,26,31,37,44,52];
+      // A render can shorten the badge or glide away along the same axis,
+      // but no zoom frame should reselect its side, tilt, or sideways slot.
       for(const [index,rowBudget] of widths.entries()){
         let rows;
         const build=count=>{
@@ -3383,12 +3390,15 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         const w=2*sidePad+Math.max(...rows.map(widthOf));
         const h=rowH*rows.length+3*ink;
         for(const angle of angles){
+          if(socket&&Math.abs(Math.cos(angle-socket.angle))<.96)continue;
           const c=Math.cos(angle),s=Math.sin(angle);
           for(const {u,facing} of sides){
+            if(socket&&u[0]*socket.u[0]+u[1]*socket.u[1]<.96)continue;
             const parallel=Math.abs(u[0]*c+u[1]*s)>.7,half=(parallel?w:h)/2;
             const side=[-u[1],u[0]];
             const orientationCost=wide?(parallel?0:22):Math.abs(angle)*5;
-            for(const inset of [3,6,10,16,24,36,52])for(const lateral of [0,-7,7,-16,16]){
+            for(const clearance of gapSteps)for(const lateral of (socket?[socket.lateral*ink]:[0,-7,7,-16,16])){
+              const inset=clearance*ink;
               const cost=index*9+orientationCost+(1-facing)*(wide?24:13)+inset*.65+Math.abs(lateral)*.85;
               if(best&&cost>=best.cost)continue;
               const d=half+inset,x=t.x+u[0]*d+side[0]*lateral,y=t.y+u[1]*d+side[1]*lateral;
@@ -3402,6 +3412,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       }
       if(!best)continue;
       const {x,y,box,angle,w,h,rows,capGap,axis,lateral}=best,shape=new Path2D();
+      if(!measureOnly&&!socket)terminalSockets.set(key,{angle,u:axis,lateral:lateral/ink});
       shape.roundRect(-w/2,-h/2,w,h,Math.min(7*ink,h/2));
       const hit=new Path2D();hit.addPath(shape,new DOMMatrix().translate(x,y).rotate(angle*180/Math.PI));
       context.save();context.globalAlpha*=opacity;
@@ -3436,7 +3447,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       context.restore();
       info.push({x,y,origin:[t.x,t.y],angle,box,hit,routes,ink,opacity,
         labels:rows.flat().map(c=>c.label),edge:t.edge,
-        kind:t.kind==='branch'||t.kind==='loop'?'branch':'cap',name:t.name,key:t.key,source:t,width:w,barAngle:long,capGap});
+        kind:t.kind==='branch'||t.kind==='loop'?'branch':'cap',name:t.name,key:t.key,source:t,width:w,barAngle:long,capGap,axis,lateral});
     }
     context.restore();
     return info;
@@ -4769,6 +4780,10 @@ Microsoft TypeScript runtime helpers: Apache-2.0
     }
     // One perpendicular stop bar for a whole terminating bundle.
     // A service ending on a continuing lane gets no artificial spur.
+    // Use the rendered arcs through the junction as well as the straight
+    // ribbons. A cap by an intersection can cross a link between two edges.
+    const badgeTracks=el('showTerminalBadges').checked&&terminalFade()?lanePaths.map(p=>({line:points(p.ops),w:p.w+casing}))
+      .concat(linkPaths.filter(p=>p.ops).map(p=>({line:points(p.ops),w:p.w+casing}))):[];
     const blocks=[],terminalMarks=[],terminalBars=[],termAlpha=terminalFade();
     const drawCap=(path,w)=>{context.strokeStyle='#fff';context.lineWidth=w+2;context.stroke(path);
       context.strokeStyle='#173d40';context.lineWidth=w;context.stroke(path);};
@@ -4862,7 +4877,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       const {list:all,barW,joints,kept}=layTermini(G,visSet,terminal,unit,famW,perRoute,groups,casing,koktobe);
       let list=all;
       if(compactTermini){
-        const preview=terminalBadges(context,[...terminalMarks,...all.map(t=>badgeMark(t,-1))],G,pad,lanePaths,true);
+        const preview=terminalBadges(context,[...terminalMarks,...all.map(t=>badgeMark(t,-1))],G,pad,badgeTracks,true);
         const visible=new Set(preview.map(b=>b.source.term));
         list=all.filter(t=>visible.has(t));
       }
@@ -5006,7 +5021,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
     }
     drawnRibbons=perRoute?[]:lanePaths.concat(termAlpha>=.20?linkPaths:linkPaths.filter(p=>p.kind!=='Конечная')).map(p=>({path:p.path,width:p.w,routes:p.routes,color:p.color,kind:p.kind,key:p.key,trace:p.trace}));
     drawnPaths=perRoute?[...routePaths]:[];
-    const badges=terminalBadges(context,terminalMarks,G,pad,lanePaths);
+    const badges=terminalBadges(context,terminalMarks,G,pad,badgeTracks);
     const covered=new Set(badges.map(b=>b.key));
     context.save();context.globalAlpha*=termAlpha;
     terminalBars.forEach(([path,w],i)=>{if(!compactTermini||covered.has(i))drawCap(path,w);});
