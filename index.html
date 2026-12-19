@@ -2445,7 +2445,11 @@ Microsoft TypeScript runtime helpers: Apache-2.0
           it.routes.includes('116')&&it.routes.includes('30')&&[250,375].includes(e.corr)&&
             e.pts.every(([x,y])=>x>72300&&x<72460&&y>44960&&y<46845));
         const side=e.pts.at(-1)[1]>e.pts[0][1]?1:-1;
-        const edgePosition=side*(2.42+slot?.[1]/2);
+        // The northern approach meets Levitan on a slightly different
+        // tangent. The correction aligns the actual rendered edge there,
+        // rather than making its raw lane offset match the other approach.
+        const levitanCorrection=keepBlueEdge&&e.pts.every(p=>p[1]<=43973.01)?.134:0;
+        const edgePosition=side*(2.42+levitanCorrection+slot?.[1]/2);
         const oo=slot?(keepBlueEdge?[edgePosition,edgePosition]:
           moved?.get(i+':'+it.id)||[slot[0],slot[0]]).map(v=>v*unit):[offs[0].get(it.id),offs[1].get(it.id)];
         // A track shifted to meet a junction uses that end as its
@@ -3033,7 +3037,8 @@ Microsoft TypeScript runtime helpers: Apache-2.0
           path.lineTo(b[0],b[1]);
           if(theta<.36)keepTrack(p,[a,b]);
         }
-        else if((p.direct||theta<.025&&Math.abs(p.la.w-p.lb.w)<.03)&&th<.038&&
+        else if((p.direct||theta<.025&&Math.abs(p.la.w-p.lb.w)<.03)&&
+          (th<.038||p.la.edge===417&&p.lb.edge===580&&p.common.includes('101')&&th<.05)&&
           Math.abs((b[1]-a[1])*p.dA[0]-(b[0]-a[0])*p.dA[1])<
           Math.max(.8,unit*.135,gap*Math.sin(th)*.8+unit*.10)){
           // A tiny difference between road tangents is not a lane
