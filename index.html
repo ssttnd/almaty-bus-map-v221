@@ -3325,7 +3325,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       if(!routes.length)continue;
       const groups=new Map();
       for(const r of routes){const c=color(r);if(!groups.has(c))groups.set(c,[]);groups.get(c).push(r);}
-      const palette=[...groups.keys()].sort((a,b)=>position.indexOf(a)-position.indexOf(b));
+      let palette=[...groups.keys()].sort((a,b)=>position.indexOf(a)-position.indexOf(b));
       const key=[t.edge,t.kind,t.name,routes.join(','),el('gapMode').value,el('lanes').checked].join('|');
       const socket=t.kind==='stub'?null:terminalSockets.get(key);
       const priority=[];
@@ -3344,6 +3344,22 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       const long=Math.atan2(t.bar[1][1]-t.bar[0][1],t.bar[1][0]-t.bar[0][0]);
       const angles=[upright(long-Math.PI/2),upright(long)];
       const barU=[Math.cos(long),Math.sin(long)],barV=[-barU[1],barU[0]];
+      const columns=Math.abs(barU[0])>=Math.abs(barU[1]);
+      const invert=barU[columns?0:1]<0?-1:1;
+      const projected=new Map(),center=[t.x,t.y];
+      const localLanes=[...(t.traces||[]),...(g?.lanes||[])];
+      for(const color of palette){
+        const rs=groups.get(color);
+        const candidates=localLanes.filter(l=>l.line?.length>1&&l.routes?.some(r=>rs.includes(r)));
+        let closest=Infinity,order=0;
+        for(const l of candidates){
+          const [x,y,d]=nearestOn(l.line.flat(),...center);
+          if(d<closest){closest=d;order=invert*((x-t.x)*barU[0]+(y-t.y)*barU[1]);}
+        }
+        if(closest<Infinity)projected.set(color,order);
+      }
+      if(full)palette=palette.slice().sort((a,b)=>
+        (projected.get(a)??Infinity)-(projected.get(b)??Infinity)||position.indexOf(a)-position.indexOf(b));
       const hint=ref?[t.x-ref[0],t.y-ref[1]]:barV;
       const len=Math.hypot(...hint)||1;
       const sides=[barV,barV.map(a=>-a),barU,barU.map(a=>-a)]
@@ -3360,6 +3376,9 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       // but no zoom frame should reselect its side, tilt, or sideways slot.
       const maxVisible=full?routes.length:Math.min(cap,routes.length);
       const counts=(!full||scale<.92)?Array.from({length:maxVisible+1},(_,i)=>maxVisible-i):[maxVisible];
+      const wantTable=full&&palette.length>1;
+      const plans=widths.map((w,i)=>({w,index:i,table:false}));
+      if(wantTable)plans.unshift(...(columns?[{w:widths[0],index:0,table:true}]:widths.map((w,i)=>({w,index:i,table:true}))));
       const exit=hint[0]*barV[0]+hint[1]*barV[1]>=0?barV:barV.map(v=>-v);
       const sameSide=stub?[{u:exit,facing:1}]:sides;
       for(const count of counts){
@@ -3368,13 +3387,22 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         if(routes.length>count)cells.push(cell('+'+(routes.length-count)));
         const slot=Math.max(...cells.map(c=>c.w));
         for(const c of cells)c.w=slot;
-        for(const [index,rowBudget] of widths.entries()){
+        for(const {index,w:rowBudget,table} of plans){
+          if(table&&count!==routes.length)continue;
           const capCols=Math.max(1,Math.floor((rowBudget-2*sidePad+gap)/(slot+gap)));
           const preferred=cells.length>=9?6:cells.length>=5?3:cells.length===4?2:cells.length;
           const cols=Math.max(1,Math.min(capCols,full?preferred:cells.length));
           if(!full&&cells.length>cols)continue;
           const rows=[];
-          if(full&&cells.length>cols){
+          if(table){
+            const batches=palette.map(c=>cells.filter(a=>a.c===c));
+            if(columns){
+              const n=Math.max(...batches.map(b=>b.length));
+              for(let i=0;i<n;i++)rows.push(batches.map(b=>b[i]||{label:'',w:slot,empty:true}));
+            }else for(const batch of batches){
+              for(let i=0;i<batch.length;i+=cols)rows.push(batch.slice(i,i+cols));
+            }
+          }else if(full&&cells.length>cols){
             for(let start=0;start<cells.length;){
               const c=cells[start].c;
               let end=start+1;
@@ -3397,17 +3425,19 @@ Microsoft TypeScript runtime helpers: Apache-2.0
               const half=(parallel?w:h)/2,side=[-u[1],u[0]];
               const crosswise=Math.abs(c*barU[0]+s*barU[1])>.7;
               const branchPenalty=(t.kind==='branch'||t.kind==='loop')&&crosswise?12:0;
-              const orientationCost=(stub&&!parallel?(wide?15:8):0)+Math.abs(angle)*4+branchPenalty;
+              const capAligned=Math.abs(c*barU[0]+s*barU[1])>.7;
+              const tableTilt=table&&capAligned!==columns?12:0;
+              const orientationCost=(stub&&!parallel?(wide?15:8):0)+Math.abs(angle)*4+branchPenalty+tableTilt;
               for(const clearance of gapSteps)for(const lateral of (stub?[0]:socket?[socket.lateral*ink]:[0,-7,7,-16,16])){
                 const inset=clearance*ink;
                 if(stub&&inset>24)continue;
-                const cost=index*9+orientationCost+(1-facing)*(wide?24:13)+inset*.65+Math.abs(lateral)*.85;
+                const cost=index*9+(wantTable&&!table?48:0)+orientationCost+(1-facing)*(wide?24:13)+inset*.65+Math.abs(lateral)*.85;
                 if(best&&cost>=best.cost)continue;
                 const d=half+inset,x=t.x+u[0]*d+side[0]*lateral,y=t.y+u[1]*d+side[1]*lateral;
                 const box=rect(x,y,w*Math.abs(c)+h*Math.abs(s)+3,w*Math.abs(s)+h*Math.abs(c)+3);
                 if(info.some(m=>overlaps(m.box,box))||adjacent.some(b=>overlaps(box,rect(b.x,b.y,7,7))))continue;
                 if(near.some(q=>hits(box,q,{x,y,c,s,w,h})))continue;
-                best={x,y,box,angle,cost,w,h,rows,capGap:inset,axis:[...u],lateral};
+                best={x,y,box,angle,cost,w,h,rows,table:table?(columns?'columns':'rows'):null,capGap:inset,axis:[...u],lateral};
               }
             }
           }
@@ -3415,7 +3445,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         if(best)break;
       }
       if(!best)continue;
-      const {x,y,box,angle,w,h,rows,capGap,axis,lateral}=best,shape=new Path2D();
+      const {x,y,box,angle,w,h,rows,table,capGap,axis,lateral}=best,shape=new Path2D();
       if(!measureOnly&&!socket&&!stub)terminalSockets.set(key,{angle,u:axis,lateral:lateral/ink});
       shape.roundRect(-w/2,-h/2,w,h,Math.min(7*ink,h/2));
       const hit=new Path2D();hit.addPath(shape,new DOMMatrix().translate(x,y).rotate(angle*180/Math.PI));
@@ -3430,7 +3460,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       const mono=groups.size===1;
       context.strokeStyle=mono?tint(palette[0],[105,135,127],.75):'#81958c';
       context.lineWidth=(mono?.9:.8)*ink;context.stroke(shape);
-      const shown=rows.flat().map(c=>c.label).filter(s=>s[0]!=='+');
+      const shown=rows.flat().map(c=>c.label).filter(s=>s&&s[0]!=='+');
       const orient=shown.length>0&&shown.every(s=>/^[0689]+$/.test(s));
       rows.forEach((row,j)=>{
         let a=-w/2+sidePad;
@@ -3458,7 +3488,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       context.restore();
       context.restore();
       info.push({x,y,origin:[t.x,t.y],angle,box,hit,routes,ink,opacity,
-        labels:rows.flat().map(c=>c.label),orientationMark:orient,grid:rows.map(row=>row.map(c=>[c.label,c.w])),edge:t.edge,
+        labels:rows.flat().map(c=>c.label).filter(Boolean),orientationMark:orient,table,grid:rows.map(row=>row.map(c=>[c.label,c.w])),edge:t.edge,
         kind:t.kind==='branch'||t.kind==='loop'?'branch':'cap',name:t.name,key:t.key,source:t,width:w,barAngle:long,capGap,axis,lateral});
     }
     context.restore();
