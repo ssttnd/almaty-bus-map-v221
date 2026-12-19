@@ -1389,9 +1389,20 @@ function fit(active=false,city=false) {
   render();
 }
 const ZOOM_NEAR=.6, ZOOM_FAR=.27, ZOOM_SOFT=6;
+const MARK_WORLD_ZOOM=1.28;
 function zoomFactor(s){
+  const world=s/ZOOM_NEAR;
+  if(s>=.84)return world;
   const sp=x=>Math.log1p(Math.exp(ZOOM_SOFT*x))/ZOOM_SOFT;
-  return Math.exp(sp(Math.log(s/ZOOM_NEAR))-sp(Math.log(ZOOM_FAR/s)));
+  const smooth=Math.exp(sp(Math.log(world))-sp(Math.log(ZOOM_FAR/s)));
+  const t=Math.max(0,(s-.65)/.19);
+  return smooth+(world-smooth)*t*t*(3-2*t);
+}
+function stopSizeFactor(s){
+  const start=.88, end=MARK_WORLD_ZOOM, reference=(start+end)/2;
+  if(s>=end)return s/reference;
+  const into=Math.max(0,s-start);
+  return 1+into*into/(2*(end-start)*reference);
 }
 function ribbonLabels(context,candidates,offsetX,offsetY,pad,detail,arrowBoxes=[]) {
   if(detail.opacity<=.01) return;
@@ -1792,36 +1803,43 @@ function capsuleLanes(){
   }
   return edges;
 }
-function paintStopCapsule(context,stop,x,y,r,pad,edges,stroke){
+function paintStopCapsule(context,stop,x,y,minRadius,pad,edges,stroke){
   const {station}=stop, {tx,ty}=station;
   const nx=-ty,ny=tx||(ty===0?1:0);
   const candidates=new Set(station.stops.flatMap(edgesOfStop));
-  let low=Infinity,high=-Infinity;
+  const ink=stopSizeFactor(scale);
+  let low=Infinity,high=-Infinity,laneCount=0;
   const crossings=[];
   for(const edge of candidates){
-    for(const lane of edges.get(edge)||[]){
+    const lanes=edges.get(edge)||[];
+    laneCount=Math.max(laneCount,lanes.length);
+    for(const lane of lanes){
       const cross=stationCrossing(lane,stop[0]*scale,stop[1]*scale,tx,ty);
       if(!cross)continue;
       const {offset,width}=cross;
-      low=Math.min(low,offset-width/2-1.2);
-      high=Math.max(high,offset+width/2+1.2);
+      low=Math.min(low,offset-width/2-1.2*ink);
+      high=Math.max(high,offset+width/2+1.2*ink);
       if(cross.routes.some(route=>station.passingRoutes.has(route)))crossings.push(cross);
     }
   }
   const mid=low<=high?(low+high)/2:0;
-  const span=Math.max(r,station.platforms.length===2?r*1.55:0,low<=high?(high-low)/2:0);
+  // The lane mode sets the proportions, and the full cross-section sets
+  // the size. Zoom alone must never stretch one dimension independently.
+  const aspect=Math.max(station.platforms.length===2?1.55:1,1+.7*(laneCount-1));
+  const span=Math.max(aspect*minRadius,low<=high?(high-low)/2:0);
+  const r=span/aspect;
   context.save();
   context.translate(x+pad+nx*mid,y+pad+ny*mid);
   const angle=Math.atan2(ny,nx);
   context.rotate(angle);context.beginPath();context.roundRect(-span,-r,2*span,2*r,r);
   context.fillStyle='white';context.fill();
-  context.strokeStyle=stroke;context.lineWidth=1.1;context.stroke();
+  context.strokeStyle=stroke;context.lineWidth=1.1*ink;context.stroke();
   if(crossings.length){
-    context.clip();context.setLineDash([2,2]);
+    context.clip();context.setLineDash([2*ink,2*ink]);
     for(const cross of crossings){
       const at=cross.offset-mid, direction=cross.angle-angle;
-      const dx=Math.cos(direction)*(r+3),dy=Math.sin(direction)*(r+3);
-      context.lineWidth=Math.min(2.2,cross.width);context.strokeStyle=cross.color;
+      const dx=Math.cos(direction)*(r+3*ink),dy=Math.sin(direction)*(r+3*ink);
+      context.lineWidth=Math.min(2.2*ink,cross.width);context.strokeStyle=cross.color;
       context.beginPath();context.moveTo(at-dx,-dy);context.lineTo(at+dx,dy);context.stroke();
     }
   }
@@ -1857,7 +1875,7 @@ function paintStops(context,pad) {
       if(occupied.has(col+','+row)) continue;
       for(let i=col-1;i<=col+1;i++) for(let j=row-1;j<=row+1;j++) occupied.add(i+','+j);
     }
-    const r=(matching.length>1?3.7:2.6)*(scale<.055?.55:scale<.16?.75:1);
+    const r=(matching.length>1?3.7:2.6)*(scale<.055?.55:scale<.16?.75:1)*stopSizeFactor(scale);
     const stroke=matching.length===1?colors[matching[0]]:'#25433a';
     if(stop.station)found.push(paintStopCapsule(context,stop,x,y,Math.max(r,2.5),pad,edges,stroke));
     else{
@@ -4828,14 +4846,14 @@ Microsoft TypeScript runtime helpers: Apache-2.0
   // Busy terminal throats may use a wider shield where it fits.
   const terminalAngles=new Map();
   // Keep reading direction stable; attach each badge to its cap.
-  const markWorldSize=zoomFactor(1.45),markFarSize=zoomFactor(.55);
-  function markInk(atWorldSize){
-    const u=zoomFactor(scale);
-    if(u>=markWorldSize)return atWorldSize*u/markWorldSize;
-    if(u<=markFarSize)return .48+.34*smooth((scale-.14)/.41);
-    const t=(u-markFarSize)/(markWorldSize-markFarSize);
-    const slope=atWorldSize*(1-markFarSize/markWorldSize);
-    return .82+(atWorldSize-.82)*smooth(t)+slope*t*t*(t-1);
+  function markInk(atReference){
+    const perMetre=atReference/1.45;
+    if(scale>=MARK_WORLD_ZOOM)return perMetre*scale;
+    const far=.55;
+    if(scale<=far)return .48+.34*smooth((scale-.14)/.41);
+    const t=(scale-far)/(MARK_WORLD_ZOOM-far);
+    const size=perMetre*MARK_WORLD_ZOOM,slope=perMetre*(MARK_WORLD_ZOOM-far);
+    return .82+(size-.82)*smooth(t)+slope*t*t*(t-1);
   }
   function fillTerminalGroups(context,frames,radius,tinted){
     const groups=new Map();
