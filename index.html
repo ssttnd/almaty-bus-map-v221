@@ -1566,9 +1566,9 @@ Microsoft TypeScript runtime helpers: Apache-2.0
   // The side of its line a direction barb stands on. A line keeps one side for
   // as long as it runs straight on, and no gap between two lines ever holds
   // the barbs of both. Sides are signs across the edge, like lane offsets.
-  let barbSides=null;
-  function sidesOfBarbs(){
-    if(barbSides)return barbSides;
+  let arrowRuns=null;
+  function arrowRunIds(){
+    if(arrowRuns)return arrowRuns;
     const parent=new Map(),key=(i,id)=>i+':'+id,oneWay=new Map();
     E.forEach((e,i)=>{
       const row=routeArrows.byEdge[i];if(!row||!e.tf)return;
@@ -1585,41 +1585,12 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         if(a!==b)parent.set(b,[a,f*g*(ex===ey?-1:1)]);
       }
     }
-    const runs=new Map();
-    for(const [k,{i,id}] of oneWay){
-      const [a,flip]=root(k);if(!runs.has(a))runs.set(a,{len:0,list:[]});
-      const run=runs.get(a),len=Math.max(20,E[i].len||0);run.len+=len;run.list.push({i,id,flip,len});
-    }
-    const claimed=new Set(),out=new Map();out.runs=new Map();
-    for(const [a,run] of runs)for(const {i,id} of run.list)out.runs.set(key(i,id),a);
-    for(const run of [...runs.values()].sort((a,b)=>b.len-a.len)){
-      const look=way=>{
-        let score=0;const gaps=[];
-        for(const {i,id,flip,len} of run.list){
-          const tf=E[i].tf,ids=Object.keys(tf).sort((a,b)=>tf[a][0]-tf[b][0]),k=ids.indexOf(id),side=way*flip,next=ids[k+side];
-          const room=next===undefined?9:Math.abs(tf[next][0]-tf[id][0])-(tf[next][1]+tf[id][1])/2;
-          const gap=i+'/'+(side>0?k:k-1);
-          if(claimed.has(gap)||room<.6)continue;
-          gaps.push(gap);
-          // Best is the open side of the bundle; where both sides are alike,
-          // above the line or left of it.
-          const [dx,dy]=ends[2*i].dir;
-          score+=len*((next===undefined?1:Math.min(1,room/2)*.5)+(side*(dx-.5*dy)>0?.05:0));
-        }
-        return {way,score,gaps};
-      };
-      const best=[look(1),look(-1)].sort((a,b)=>b.score-a.score)[0];
-      for(const gap of best.gaps)claimed.add(gap);
-      const held=new Set(best.gaps);
-      for(const {i,id,flip} of run.list){
-        const tf=E[i].tf,k=Object.keys(tf).sort((a,b)=>tf[a][0]-tf[b][0]).indexOf(id),side=best.way*flip;
-        if(held.has(i+'/'+(side>0?k:k-1)))out.set(key(i,id),side);
-      }
-    }
-    return barbSides=out;
+    const out=new Map();
+    for(const k of oneWay.keys())out.set(k,root(k)[0]);
+    return arrowRuns=out;
   }
   function respace(){
-    barbSides=null;
+    arrowRuns=null;
     const mode=el('gapMode').value;
     for(const e of E){
       if(!e.tf)continue;
@@ -4806,7 +4777,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         const x=q[0]*scale+routeShiftX,y=q[1]*scale+routeShiftY;
         return x>-pad-20&&x<width+pad+20&&y>-pad-20&&y<height+pad+20&&(!selected.size||q[3].some(r=>selected.has(r)));
       }).map(q=>[q[0]*scale,q[1]*scale]);
-      const taken=[],sides=sidesOfBarbs();let crowded=0;
+      const taken=[],sides=arrowRunIds();let crowded=0;
       for(const c of streets.sort((a,b)=>b.length-a.length||a.i-b.i||a.f-b.f)){
         const placed=s=>c.marks.map(m=>{
           const q=Math.max(1,Math.min(c.g.cum.at(-1)-1,s)),{p,n}=at(c.g.sp,c.g.cum,q),o=offset(c.g,m.l,q);
@@ -4821,31 +4792,32 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         const mid=[spot.reduce((n,m)=>n+m.x,0)/spot.length,spot.reduce((n,m)=>n+m.y,0)/spot.length];
         const near=selected.size?39:scale<.6?57:48;
         // Along one line the marks stand far apart, however many blocks it has.
-        const runs=c.marks.map(m=>sides.runs.get(c.i+':'+m.l.id));
+        const runs=c.marks.map(m=>sides.get(c.i+':'+m.l.id));
         if(taken.some(([x,y,rs])=>Math.hypot(x-mid[0],y-mid[1])<(rs.some(r=>r&&runs.includes(r))?Math.max(near,step*scale*.82):near)))continue;
         if(mid[0]+routeShiftX< -pad-60||mid[0]+routeShiftX>width+pad+60||mid[1]+routeShiftY< -pad-60||mid[1]+routeShiftY>height+pad+60)continue;
         taken.push([...mid,runs]);
+        const drawnInRow=[];
         for(const m of spot){
           // the line is narrower here: some of its routes have just ended
           if(slim.some(c=>c.lane===m.l&&c.poly.some(q=>Math.hypot(q[0]-m.x,q[1]-m.y)<m.l.w+4)))continue;
-          const w=m.l.w;
-          const here=offset(c.g,m.l,c.s),roomOn=way=>Math.min(1e9,...c.g.lanes.filter(q=>q!==m.l&&(offset(c.g,q,c.s)-here)*way>0)
-            .map(q=>Math.abs(offset(c.g,q,c.s)-here)-(q.w+w)/2));
-          const way=sides.get(c.i+':'+m.l.id)||(selected.size?(roomOn(1)>=roomOn(-1)?1:-1):0);
-          if(!way||roomOn(way)<rise*1.15){crowded++;continue;}
-          visibleArrows.push({x:m.x,y:m.y,angle:m.angle,dir:m.dir,routes:m.routes,edge:c.i,anchor:c.f,color:m.l.color,w,side:-way*m.dir,rise});
-          const rx=badgeScale*(Math.abs(Math.cos(m.angle))*6+Math.abs(Math.sin(m.angle))*4.5)+2;
-          const ry=badgeScale*(Math.abs(Math.sin(m.angle))*6+Math.abs(Math.cos(m.angle))*4.5)+2;
+          // Only real badge-to-badge overlap should shrink or hide a badge.
+          const nearBadge=Math.min(Infinity,...spot.filter(q=>q!==m).map(q=>Math.hypot(q.x-m.x,q.y-m.y)));
+          const ink=Math.max(.36,Math.min(badgeScale,(nearBadge-.85)/9));
+          if(drawnInRow.some(q=>Math.hypot(q.x-m.x,q.y-m.y)<4.5*(q.ink+ink)+.6)){crowded++;continue;}
+          drawnInRow.push({...m,ink});
+          visibleArrows.push({x:m.x,y:m.y,angle:m.angle,dir:m.dir,routes:m.routes,edge:c.i,anchor:c.f,color:m.l.color,ink});
+          const rx=ink*(Math.abs(Math.cos(m.angle))*6+Math.abs(Math.sin(m.angle))*4.5)+2;
+          const ry=ink*(Math.abs(Math.sin(m.angle))*6+Math.abs(Math.cos(m.angle))*4.5)+2;
           arrowBoxes.push([m.x-rx,m.y-ry,m.x+rx,m.y+ry]);
         }
       }
       stats.crowdedArrows=crowded;
       // The original badge uses the exact same marks as the newer placement.
       context.save();context.lineJoin='round';
-      for(const {x,y,angle,dir,color} of visibleArrows){
+      for(const {x,y,angle,dir,color,ink} of visibleArrows){
         const flip=Math.abs(angle)>Math.PI/2?-1:1,d=dir*flip;
         context.save();context.translate(x,y);context.rotate(angle+(flip<0?Math.PI:0));
-        context.scale(badgeScale,badgeScale);
+        context.scale(ink,ink);
         context.fillStyle='#fff';context.beginPath();context.roundRect(-6,-4.5,12,9,3);context.fill();
         context.strokeStyle=color;context.lineWidth=1;context.stroke();
         context.strokeStyle=color==='#f2b705'?'#493b16':color;context.lineWidth=1.25;context.lineCap='round';
