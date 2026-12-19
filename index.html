@@ -2027,10 +2027,11 @@ Microsoft TypeScript runtime helpers: Apache-2.0
     // Move the entire narrow approach, and check the other links,
     // instead of painting a step over the corner.
     for(const g of groups)if(g.theta<.024)for(const p of g.pairs){
-      if(p.secondary||!p.axisContinue||p.common.length!==1)continue;
-      const wide=p.axisContinue,small=wide==='a'?'b':'a';
+      const kunaev=g.n===330&&p.la.edge===606&&p.lb.edge===607&&p.la.id==='f0';
+      if(p.secondary||!kunaev&&(!p.axisContinue||p.common.length!==1))continue;
+      const wide=kunaev?'b':p.axisContinue,small=wide==='a'?'b':'a';
       const l=p['l'+small],m=p['l'+wide],k=p['k'+small],j=p['k'+wide];
-      if(l.routes.length!==2||m.routes.length<4)continue;
+      if(!kunaev&&(l.routes.length!==2||m.routes.length<4))continue;
       const feeds=(localGroups.get(g.n)||[]).filter(h=>h.theta>1.1&&h.theta<2.05)
         .flatMap(h=>h.pairs.filter(q=>!q.secondary&&q.la.id===l.id&&(q.ka===j||q.kb===j)));
       if(feeds.length!==1)continue;
@@ -2091,6 +2092,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
           }
         }
         if(!clear)continue;
+        if(kunaev){p.axisContinue=wide;p.direct=true;}
         for(const [a,o] of edits){const id=portId(a.edge,a);at.set(id,[o,o]);axisLocks.add(id);}
         for(const g of groups)if(g.theta<.025)for(const h of g.pairs){
           if(h===p||h.secondary||h.junction||!edits.has(h.la)&&!edits.has(h.lb))continue;
@@ -2711,6 +2713,16 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         p['p'+end]=[q[0]+slide[0],q[1]+slide[1]];
         p[(inner?'axisInset':'slide')+end]=slide;
       }
+    }
+    // Use the existing square shoulder at the Kunayev crossing.
+    // The visible turn on the wide side does not prolong a thin neck
+    // after the actual intersection.
+    if(!perRoute)for(const g of groups)if(g.n===330&&g.theta<.02)for(const p of g.pairs){
+      if(p.secondary||p.la.edge!==606||p.lb.edge!==607||p.la.id!=='f3'||!p.slidea)continue;
+      const [dx,dy]=p.dA;
+      const side=Math.sign(-dy*p.slidea[0]+dx*p.slidea[1]);
+      if(!side)continue;
+      p.stepa=side;p.holda=true;p.direct=true;
     }
     if(!perRoute)for(const g of groups)if(g.theta<.026)for(const p of g.pairs){
       const end=p.axisContinue;if(!end||p.secondary)continue;
