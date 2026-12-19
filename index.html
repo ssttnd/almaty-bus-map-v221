@@ -3327,7 +3327,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       for(const r of routes){const c=color(r);if(!groups.has(c))groups.set(c,[]);groups.get(c).push(r);}
       const palette=[...groups.keys()].sort((a,b)=>position.indexOf(a)-position.indexOf(b));
       const key=[t.edge,t.kind,t.name,routes.join(','),el('gapMode').value,el('lanes').checked].join('|');
-      const socket=terminalSockets.get(key);
+      const socket=t.kind==='stub'?null:terminalSockets.get(key);
       const priority=[];
       for(let i=0;i<routes.length;i++)for(const c of palette)if(groups.get(c)[i])priority.push(groups.get(c)[i]);
       const cell=(label,c)=>({label,c,w:context.measureText(label).width+2*ink});
@@ -3358,61 +3358,64 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         [3,4,5,6,7,8,9,10,12,14,16,19,22,26,31,37,44,52];
       // A render can shorten the badge or glide away along the same axis,
       // but no zoom frame should reselect its side, tilt, or sideways slot.
-      for(const [index,rowBudget] of widths.entries()){
-        let rows;
-        const build=count=>{
-          const visible=new Set(priority.slice(0,count)),available=rowBudget-2*sidePad,chunks=[];
-          for(const c of palette){
-            const cells=groups.get(c).filter(r=>visible.has(r)).map(r=>cell(r,c));
-            if(!cells.length)continue;
-            let parts=[[]];
-            for(const a of cells){
-              if(parts.at(-1).length&&widthOf(parts.at(-1))+gap+a.w>available)parts.push([]);
-              parts.at(-1).push(a);
+      const maxVisible=full?routes.length:Math.min(cap,routes.length);
+      const counts=(!full||scale<.92)?Array.from({length:maxVisible+1},(_,i)=>maxVisible-i):[maxVisible];
+      const exit=hint[0]*barV[0]+hint[1]*barV[1]>=0?barV:barV.map(v=>-v);
+      const sameSide=stub?[{u:exit,facing:1}]:sides;
+      for(const count of counts){
+        const visible=new Set(priority.slice(0,count));
+        const cells=palette.flatMap(c=>groups.get(c).filter(r=>visible.has(r)).map(r=>cell(r,c)));
+        if(routes.length>count)cells.push(cell('+'+(routes.length-count)));
+        const slot=Math.max(...cells.map(c=>c.w));
+        for(const c of cells)c.w=slot;
+        for(const [index,rowBudget] of widths.entries()){
+          const capCols=Math.max(1,Math.floor((rowBudget-2*sidePad+gap)/(slot+gap)));
+          const preferred=cells.length>=9?6:cells.length>=5?3:cells.length===4?2:cells.length;
+          const cols=Math.max(1,Math.min(capCols,full?preferred:cells.length));
+          if(!full&&cells.length>cols)continue;
+          const rows=[];
+          if(full&&cells.length>cols){
+            for(let start=0;start<cells.length;){
+              const c=cells[start].c;
+              let end=start+1;
+              while(end<cells.length&&cells[end].c===c)end++;
+              for(let i=start;i<end;i+=cols){
+                const chunk=cells.slice(i,Math.min(i+cols,end));
+                const row=rows.find(q=>q.length+chunk.length<=cols);
+                if(row)row.push(...chunk);else rows.push(chunk);
+              }
+              start=end;
             }
-            if(parts.length===2&&parts[0].length>parts[1].length+1&&
-               widthOf([parts[0].at(-1),...parts[1]])<=available)parts[1].unshift(parts[0].pop());
-            chunks.push(...parts);
-          }
-          if(routes.length>count)chunks.push([cell('+'+(routes.length-count))]);
-          rows=[[]];
-          const pack=routes.length>=8&&!wide?chunks.flat().map(c=>[c]):chunks;
-          for(const chunk of pack){
-            const row=rows.at(-1);
-            if(row.length&&widthOf(row)+gap+widthOf(chunk)>available)rows.push([]);
-            rows.at(-1).push(...chunk);
-          }
-        };
-        let count=full?routes.length:Math.min(cap,routes.length);
-        build(count);
-        while(!full&&rows.length>1&&count>1)build(--count);
-        // The candidate width is a wrapping budget, not an empty frame.
-        const w=2*sidePad+Math.max(...rows.map(widthOf));
-        const h=rowH*rows.length+3*ink;
-        for(const angle of angles){
-          if(socket&&Math.abs(Math.cos(angle-socket.angle))<.96)continue;
-          const c=Math.cos(angle),s=Math.sin(angle);
-          for(const {u,facing} of sides){
-            if(socket&&u[0]*socket.u[0]+u[1]*socket.u[1]<.96)continue;
-            const parallel=Math.abs(u[0]*c+u[1]*s)>.7,half=(parallel?w:h)/2;
-            const side=[-u[1],u[0]];
-            const orientationCost=wide?(parallel?0:22):Math.abs(angle)*5;
-            for(const clearance of gapSteps)for(const lateral of (socket?[socket.lateral*ink]:[0,-7,7,-16,16])){
-              const inset=clearance*ink;
-              const cost=index*9+orientationCost+(1-facing)*(wide?24:13)+inset*.65+Math.abs(lateral)*.85;
-              if(best&&cost>=best.cost)continue;
-              const d=half+inset,x=t.x+u[0]*d+side[0]*lateral,y=t.y+u[1]*d+side[1]*lateral;
-              const box=rect(x,y,w*Math.abs(c)+h*Math.abs(s)+3,w*Math.abs(s)+h*Math.abs(c)+3);
-              if(info.some(m=>overlaps(m.box,box))||adjacent.some(b=>overlaps(box,rect(b.x,b.y,7,7))))continue;
-              if(near.some(q=>hits(box,q,{x,y,c,s,w,h})))continue;
-              best={x,y,box,angle,cost,w,h,rows,capGap:inset,axis:[...u],lateral};
+          }else for(let i=0;i<cells.length;i+=cols)rows.push(cells.slice(i,i+cols));
+          const w=2*sidePad+Math.max(...rows.map(widthOf)),h=rowH*rows.length+3*ink;
+          for(const angle of angles){
+            if(socket&&Math.abs(Math.cos(angle-socket.angle))<.96)continue;
+            const c=Math.cos(angle),s=Math.sin(angle);
+            for(const {u,facing} of sameSide){
+              if(socket&&u[0]*socket.u[0]+u[1]*socket.u[1]<.96)continue;
+              const parallel=Math.abs(u[0]*c+u[1]*s)>.7;
+              if(stub&&!parallel)continue;
+              const half=(parallel?w:h)/2,side=[-u[1],u[0]];
+              const orientationCost=wide?(parallel?0:22):Math.abs(angle)*5;
+              for(const clearance of gapSteps)for(const lateral of (stub?[0]:socket?[socket.lateral*ink]:[0,-7,7,-16,16])){
+                const inset=clearance*ink;
+                if(stub&&inset>24)continue;
+                const cost=index*9+orientationCost+(1-facing)*(wide?24:13)+inset*.65+Math.abs(lateral)*.85;
+                if(best&&cost>=best.cost)continue;
+                const d=half+inset,x=t.x+u[0]*d+side[0]*lateral,y=t.y+u[1]*d+side[1]*lateral;
+                const box=rect(x,y,w*Math.abs(c)+h*Math.abs(s)+3,w*Math.abs(s)+h*Math.abs(c)+3);
+                if(info.some(m=>overlaps(m.box,box))||adjacent.some(b=>overlaps(box,rect(b.x,b.y,7,7))))continue;
+                if(near.some(q=>hits(box,q,{x,y,c,s,w,h})))continue;
+                best={x,y,box,angle,cost,w,h,rows,capGap:inset,axis:[...u],lateral};
+              }
             }
           }
         }
+        if(best)break;
       }
       if(!best)continue;
       const {x,y,box,angle,w,h,rows,capGap,axis,lateral}=best,shape=new Path2D();
-      if(!measureOnly&&!socket)terminalSockets.set(key,{angle,u:axis,lateral:lateral/ink});
+      if(!measureOnly&&!socket&&!stub)terminalSockets.set(key,{angle,u:axis,lateral:lateral/ink});
       shape.roundRect(-w/2,-h/2,w,h,Math.min(7*ink,h/2));
       const hit=new Path2D();hit.addPath(shape,new DOMMatrix().translate(x,y).rotate(angle*180/Math.PI));
       context.save();context.globalAlpha*=opacity;
@@ -3426,8 +3429,10 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       const mono=groups.size===1;
       context.strokeStyle=mono?tint(palette[0],[105,135,127],.75):'#81958c';
       context.lineWidth=(mono?.9:.8)*ink;context.stroke(shape);
+      const shown=rows.flat().map(c=>c.label).filter(s=>s[0]!=='+');
+      const orient=shown.length>0&&shown.every(s=>/^[0689]+$/.test(s));
       rows.forEach((row,j)=>{
-        let a=-widthOf(row)/2;
+        let a=-w/2+sidePad;
         const cy=-h/2+1.5*ink+rowH*(j+.5);
         for(let i=0;i<row.length;){
           const start=i,left=a,c=row[i].c;
@@ -3439,14 +3444,20 @@ Microsoft TypeScript runtime helpers: Apache-2.0
           let pos=left;
           for(const token of row.slice(start,i)){
             context.fillStyle=c?tint(c,[29,42,47],c==='#f2b705'?.35:.76):'#647a73';
-            context.fillText(token.label,pos+token.w/2,cy+.2*ink);pos+=token.w+gap;
+            const tx=pos+token.w/2;
+            context.fillText(token.label,tx,cy+.05*ink);
+            if(orient&&/[69]/.test(token.label)&&token.label[0]!=='+'){
+              const mark=Math.min(token.w*.50,Math.max(3.4*ink,context.measureText(token.label).width*.57));
+              context.beginPath();context.roundRect(tx-mark/2,cy+font*.47,mark,.85*ink,.40*ink);context.fill();
+            }
+            pos+=token.w+gap;
           }
         }
       });
       context.restore();
       context.restore();
       info.push({x,y,origin:[t.x,t.y],angle,box,hit,routes,ink,opacity,
-        labels:rows.flat().map(c=>c.label),edge:t.edge,
+        labels:rows.flat().map(c=>c.label),orientationMark:orient,grid:rows.map(row=>row.map(c=>[c.label,c.w])),edge:t.edge,
         kind:t.kind==='branch'||t.kind==='loop'?'branch':'cap',name:t.name,key:t.key,source:t,width:w,barAngle:long,capGap,axis,lateral});
     }
     context.restore();
