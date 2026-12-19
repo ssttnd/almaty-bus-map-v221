@@ -2846,6 +2846,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
   // past the junction: the line ends at its stop, the way on to the junction
   // is not drawn.
   function endsShort(a,l,G){
+    if(soloTerminal()?.matches(a))return false;
     if(a.end===null||!l.routes.every(r=>a.routes.has(r)))return false;
     const k=2*a.i+a.end,d=ends[k].dir;
     if(ends[k].links.some(x=>l.routes.some(r=>x.routes.has(r))))return false;
@@ -2857,10 +2858,27 @@ Microsoft TypeScript runtime helpers: Apache-2.0
     const L=g.cum.at(-1),lo=g.F[0],hi=Math.max(lo,L-g.F[1]),s=a.frac*L,gap=unit*3;
     return a.end?Math.max(lo,Math.min(hi-gap,s)):Math.min(hi,Math.max(lo+gap,s));
   }
+  function soloTerminal(){
+    if(selected.size!==1)return null;
+    const r=selected.values().next().value;
+    let spot=(LG.schematicTermini||[]).flatMap(t=>t.members)
+      .find(([id])=>id===r)?.slice(1);
+    if(!spot){
+      const side=(LG.throughTermini||[]).find(([,rs,side])=>side&&rs.includes(r));
+      if(side)spot=LG.nodes[side[0]];
+    }
+    const stop=spot&&terminals.get(r)?.find(t=>Math.hypot(t[2]-spot[0],t[3]-spot[1])<70);
+    if(!stop)return null;
+    // Individual routes use their own undistorted line and verified stop.
+    const matches=a=>a.routes.has(r)&&(a.place.schematic||
+      Math.hypot(a.place.at.get(r)?.[0]-stop[2],a.place.at.get(r)?.[1]-stop[3])<20);
+    return {r,stop,matches};
+  }
   function layTermini(G,visSet,terminal,unit,famW,perRoute,groups,casing){
-    const out=[],jobs=[];
+    const out=[],jobs=[],solo=soloTerminal();
     stats.bentTermini=[];
     for(const a of termPlaces){
+      if(solo?.matches(a))continue;
       const g=G.get(a.i);
       if(!g||terminal?.streets.has(a.i)||!visSet.has(a.i))continue;
       for(const l of g.lanes){
@@ -3001,7 +3019,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         return max>min?[Math.max(0,l.w/2-max),Math.max(0,min+l.w/2)]:[k.loss,0];
       };
       const preferred=part.some(j=>j.side==='east')?(B.normal(spot)[0]>=0?1:-1):0;
-      for(const side of preferred?[preferred]:[1,-1])for(const head of a.end===null?[a.head,-a.head]:[a.head]){
+      for(const side of preferred?[preferred]:[1,-1])for(const head of a.end===null?[a.head,-a.head]:[a.head])for(const inside of stub?[false]:[true,false]){
         const k0=2*a.i+(head>0?1:0);
         const shape=at=>{
           const its=part.map(j=>{
@@ -3020,7 +3038,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
           return {its,lanes,edge:Math.max(...lanes.map(l=>l.o+l.w/2))};
         };
         const first=shape(spot),k=first.its[0];
-        const crossed=first.its.reduce((n,k)=>n+first.lanes.filter(l=>l.id!==k.j.l.id&&l.o>k.u).length,0);
+        const crossed=inside?0:first.its.reduce((n,k)=>n+first.lanes.filter(l=>l.id!==k.j.l.id&&l.o>k.u).length,0);
         across[side]=crossed;
         const on=stub?[]:k.j.routes.filter(r=>a.through.has(r)),wOn=on.length&&famW(on.length);
         // What the line really gives up beside the piece (see the cuts).
@@ -3028,7 +3046,23 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         const lost=Math.min(k.w,k.loss,gives+bends);
         // The same gap beside a line of any width, measured
         // from the line as it is once the routes have left.
+        // A free in-bundle slot must fit between the trimmed host and the
+        // first neighbouring stroke, not between their centre lines.
+        const clearance=Math.max(unit*BRANCH_GAP,1.4,casing);
+        const slotAt=s=>{
+          const q=shape(s),host=q.its[0],w=B.lane(host.j.l.id,s)?.w??host.j.l.w;
+          const left=host.o+w/2-lost;
+          const right=Math.min(Infinity,...q.lanes.filter(l=>l.id!==host.j.l.id&&l.o>host.o)
+            .map(l=>l.o-l.w/2));
+          return {left,right};
+        };
+        const slotCentre=s=>{
+          const {left,right}=slotAt(s),r=k.w/2+Math.max(clearance,pad+barW/2);
+          return Number.isFinite(right)&&right-left>=2*r?(left+right)/2:null;
+        };
+        if(inside&&slotCentre(spot)===null)continue;
         const besideAt=at=>{
+          if(inside)return slotCentre(at)??Infinity;
           const q=shape(at),k=q.its[0];
           return Math.max(k.o+k.j.l.w/2-lost,...q.lanes.filter(l=>l.id!==k.j.l.id&&l.o>k.o).map(l=>l.o+l.w/2))+Math.max(unit*BRANCH_GAP,1.4)+k.w/2;
         };
@@ -3047,11 +3081,18 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         tip=first0>last0?want0:Math.max(first0,Math.min(last0,tip));
         const n=B.normal(tip),fixed=TERM_SIDES.find(t=>a.routes.has(t.route)&&Math.hypot(a.place.x-t.x,a.place.y-t.y)<300),
           toward=fixed?(n[0]*fixed.to[0]+n[1]*fixed.to[1])*side>0?0:1e3:(n[0]*want[0]+n[1]*want[1])*side>0?0:.6;
-        for(let step=0;step<3;step++)for(let out=0;out<(stub||step?1:2);out++){
+        for(let step=0;step<3;step++)for(let out=0;out<(stub||step||inside?1:2);out++){
           if(best&&(step||out)&&(!best.hit||100*crossed>best.cost))break;
           const back=tip-head*step*unit*7;
           if(step&&(back-head*need<lo||back-head*need>hi))break;
-          const branches=[];let bar,end;
+          const branches=[];let bar,end,roomForInk=true;
+          if(inside&&slotCentre(back)===null)continue;
+          // Check both approach curves and the whole parallel part at the
+          // actual sampled coordinates. A merge may touch its own lane,
+          // but must not touch any other lane.
+          const checkInside=(s,u,w)=>{
+            if(inside&&(s<lo||s>hi||u+w/2+clearance>slotAt(s).right+.01))roomForInk=false;
+          };
           if(!stub){
             const top=s=>besideAt(s)+unit*3.17*out;
             // From the line to the bar; a route that runs on leaves the bar
@@ -3069,11 +3110,14 @@ Microsoft TypeScript runtime helpers: Apache-2.0
                 const s=back-dir*(flat+curve*(1-m/24)),f=smooth(m/24);
                 const u0=side*off(k.j.l,s)+(k.j.l.w-w)/2,h=f*(top(back)+(k.w-w)/2-u0);
                 if(clear<0&&h>w-Math.min(w,k.loss)+unit*.22)clear=line.length;
+                checkInside(s,u0+h,w);
                 line.push(P(s,side*(u0+h)));halo(s,u0+h,h-w+Math.min(w,lost));
               }
               const steps=Math.max(4,Math.ceil(flat/6));
               for(let m=1;m<=steps;m++){
                 const s=back-dir*flat*(1-m/steps),c=top(back)+(k.w-w)/2;
+                checkInside(s,c,w);
+                if(inside&&c-w/2<slotAt(s).left+clearance-.01)roomForInk=false;
                 line.push(P(s,side*c));halo(s,c,casing);
               }
               // a little earlier, so that no seam shows where it leaves
@@ -3113,14 +3157,16 @@ Microsoft TypeScript runtime helpers: Apache-2.0
             const s1=at-head*(unit*1.15-pad);
             bar=[P(s0,side*depth),P(s1,side*depth)];end=P((s0+s1)/2,side*depth);
           }
+          if(!roomForInk)continue;
           let hit=0;
           for(const b of branches)for(let m=b.clear;m<b.line.length;m+=2){
             const p=b.line[m],d=b.k.w/2+unit*.3;
             if(others.some(o=>gap(p,o)<d))hit+=2;
           }
-          // the side with fewer lanes to cross always wins
-          const cost=hit*(on.length?.5:1)+100*crossed+toward+step*1.5+(head===a.head?0:.3)+out*6+3*Math.min(1,bends/unit);
-          if(!best||cost<best.cost)best={cost,side,head,hit,branches,bar,end,stub};
+          // Prefer the usable inner slot, otherwise keep the exterior search.
+          if(inside&&hit)continue;
+          const cost=(inside?-2:0)+hit*(on.length?.5:1)+100*crossed+toward+step*1.5+(head===a.head?0:.3)+out*6+3*Math.min(1,bends/unit);
+          if(!best||cost<best.cost)best={cost,side,head,hit,branches,bar,end,stub,inside,crossed};
         }
       }
       // The routes on the branch leave the line itself: it gets narrower up to
@@ -3154,10 +3200,28 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         }
         cuts.push({poly:[...far,...near.reverse()],edge:k.whole?null:near,lane:l});
       }
-      out.push({cuts,gone,kind:best.stub?'stub':best.branches.length>1?'loop':'branch',x:best.end[0],y:best.end[1],i:a.i,name:a.place.name,hit:best.hit,crossed:across[best.side],other:across[-best.side],
+      out.push({cuts,gone,kind:best.stub?'stub':best.branches.length>1?'loop':'branch',x:best.end[0],y:best.end[1],i:a.i,name:a.place.name,hit:best.hit,inside:best.inside,crossed:best.crossed,other:across[-best.side],
         count:1,routes:part.flatMap(j=>[...j.routes,...j.extra]),bars:[best.bar],
         branches:best.branches.map(b=>({shape:b.shape,sides:b.sides,halo:b.halo,line:b.line,clear:b.clear,w:b.k.w,color:b.k.j.l.color,routes:b.k.j.routes}))});
       }
+    }
+    if(solo){
+      const {r,stop}=solo,x=stop[2]*scale,y=stop[3]*scale;
+      let found=null,near=75*scale;
+      for(const [i,g] of G)if(visSet.has(i))for(const l of g.lanes)if(l.routes.includes(r)){
+        for(let j=1;j<l.line.length;j++){
+          const [ax,ay]=l.line[j-1],[bx,by]=l.line[j],dx=bx-ax,dy=by-ay,dd=dx*dx+dy*dy;
+          if(dd<.0001)continue;
+          const f=Math.max(0,Math.min(1,((x-ax)*dx+(y-ay)*dy)/dd));
+          const px=ax+f*dx,py=ay+f*dy,d=Math.hypot(px-x,py-y);
+          if(d>=near)continue;
+          near=d;
+          const w=(l.w/2+pad)/Math.sqrt(dd),tx=dy*w,ty=-dx*w;
+          found={kind:'bar',x:px,y:py,i,name:stop[1],count:1,routes:[r],
+            bars:[[[px-tx,py-ty],[px+tx,py+ty]]],branches:[]};
+        }
+      }
+      if(found)out.push(found);
     }
     return {list:out,barW,joints,kept};
   }
@@ -4598,7 +4662,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         context.strokeStyle='#fff';context.lineWidth=barW+2;context.stroke(path);
         context.strokeStyle='#173d40';context.lineWidth=barW;context.stroke(path);
         linkPaths.push({path,w:barW+4,routes:t.routes,color:'#173d40',kind:'Конечная'});
-        blocks.push({x:t.x,y:t.y,edge:t.i,routes:t.routes,bars:t.count,kind:t.kind,hit:t.hit,crossed:t.crossed,other:t.other,cuts:(t.cuts||[]).map(c=>c.lane),name:t.name});
+        blocks.push({x:t.x,y:t.y,edge:t.i,routes:t.routes,bars:t.count,kind:t.kind,hit:t.hit,inside:t.inside,crossed:t.crossed,other:t.other,cuts:(t.cuts||[]).map(c=>c.lane),name:t.name});
         if(t.i===LG.station&&scale>=.35&&t.kind==='bar'){
           context.font='bold 13px system-ui';context.textAlign='center';
           context.textBaseline='middle';context.lineWidth=4;
