@@ -662,6 +662,30 @@ main{--rail-x:max(14px,calc(env(safe-area-inset-left) + 8px));--rail-y:max(14px,
 #dock button,#mapPanel button,#badge a{touch-action:manipulation}
 #mapPanel button:focus-visible,#badge a:focus-visible{outline:2px solid #354d72;outline-offset:2px}
 #mapPanel button:active,#badge a:active{background-color:#dbe7ffa8}
+/* A single sharp edge above the refraction; light moves with the pressed drop. */
+#dock,#mapPanel,#badge.map-glass{
+  border:1px solid #ffffffe0;
+  -webkit-backdrop-filter:blur(5px);
+  backdrop-filter:blur(5px);
+  box-shadow:inset 0 0 0 1px #ffffff57,inset 0 -4px 10px #7b96e32a,0 4px 15px #2433542b;
+}
+#dock::after,#mapPanel::after{content:none}
+#dock[data-lens],#mapPanel[data-lens],#badge.map-glass[data-lens]{
+  backdrop-filter:var(--lens) blur(1.25px);
+}
+#dock button[data-pressed],#dockClose[data-pressed]{
+  z-index:6;
+  background:radial-gradient(ellipse at var(--drop-x,50%) var(--drop-y,50%),#fff 1%,#dceefff2 29%,#b6c8ffab 68%,#f1f6ffce);
+  box-shadow:inset 0 1px 1px #fff,inset 0 -3px 6px #829df16b,0 0 11px #b0c9ffe0,0 2px 9px #546da758;
+}
+#dock button[data-pressed]::after,#dockClose[data-pressed]::after{
+  box-shadow:inset 0 0 0 1px #fff9,inset 0 0 5px #e8f4ff96;
+}
+#dock #dockRoutes,#dock #dockLayers{touch-action:none;user-select:none;-webkit-user-select:none}
+@media(forced-colors:active){
+ #dock,#mapPanel,#badge.map-glass{border-color:CanvasText!important}
+ #dock[data-lens],#mapPanel[data-lens],#badge.map-glass[data-lens]{backdrop-filter:none!important}
+}
 </style>
 <main><nav id="dock" class="map-glass" aria-label="Управление картой">
   <span id="dockBubble" aria-hidden="true"></span>
@@ -1730,7 +1754,7 @@ if (/\b(?:HeadlessChrome|Chrome|Chromium|Edg|OPR)\//.test(navigator.userAgent)&&
           const image=document.createElementNS(ns,'feImage');
           for(const [key,val] of Object.entries({x:0,y:0,preserveAspectRatio:'none',result:'bevel'}))image.setAttribute(key,val);
           const shift=document.createElementNS(ns,'feDisplacementMap');
-          for(const [key,val] of Object.entries({in:'SourceGraphic',in2:'bevel',scale:32,xChannelSelector:'R',yChannelSelector:'G'}))shift.setAttribute(key,val);
+          for(const [key,val] of Object.entries({in:'SourceGraphic',in2:'bevel',scale:36,xChannelSelector:'R',yChannelSelector:'G'}))shift.setAttribute(key,val);
           filter.append(image,shift);defs.append(filter);
           lens={image,id};lenses.set(target,lens);
         }
@@ -1777,38 +1801,78 @@ for(const glass of [dock,dockPanel]){
     glass.style.setProperty('--lamp-y',(e.clientY-r.top)+'px');
   },{passive:true});
 }
-for(const button of document.querySelectorAll('#dock button,#zoom button,#dockClose')){
-  let squeeze=null;
+for(const button of document.querySelectorAll('#dock button,#dockClose')){
+  const movable=button.id==='dockRoutes'||button.id==='dockLayers';
+  let press=null,animation=null,blockClickUntil=0;
+  const unit=(v)=>Math.round(v*100)/100;
+  function gloss(e,p){
+    const x=(e.clientX-p.rect.left-p.tx)/p.rect.width;
+    const y=(e.clientY-p.rect.top-p.ty)/p.rect.height;
+    button.style.setProperty('--drop-x',Math.max(0,Math.min(100,Math.round(x*100)))+'%');
+    button.style.setProperty('--drop-y',Math.max(0,Math.min(100,Math.round(y*100)))+'%');
+  }
   button.addEventListener('pointerdown',e=>{
+    if(!e.isPrimary||e.button!==0||press)return;
+    animation?.cancel();
+    button.style.removeProperty('transform');
+    blockClickUntil=0;
+    const rect=button.getBoundingClientRect();
+    press={id:e.pointerId,x:e.clientX,y:e.clientY,rect,tx:0,ty:0,moved:false};
+    button.style.transformOrigin='50% 50%';
+    gloss(e,press);
+    button.dataset.pressed='1';
+    if(movable)button.setPointerCapture(e.pointerId);
     if(motion.matches||!button.animate)return;
-    const r=button.getBoundingClientRect();
-    const x=(e.clientX-r.left)/r.width, y=(e.clientY-r.top)/r.height;
-    button.style.setProperty('--drop-x',Math.round(x*100)+'%');
-    button.style.setProperty('--drop-y',Math.round(y*100)+'%');
-    button.style.transformOrigin=Math.round(x*100)+'% '+Math.round(y*100)+'%';
-    button.dataset.pressed='1';squeeze?.cancel();
-    squeeze=button.animate([
-      {transform:'scale(1)'},
-      {transform:'scale(.92,1.055)',offset:.65},
-      {transform:'scale(.955,1.03)'}
-    ],{duration:195,easing:'cubic-bezier(.18,.65,.31,1)',fill:'forwards'});
+    animation=button.animate([
+      {transform:'scale(1)'},{transform:'scale(.92,1.055)',offset:.62},{transform:'scale(.96,1.025)'}
+    ],{duration:160,easing:'cubic-bezier(.18,.66,.3,1)',fill:'forwards'});
   });
-  const release=()=>{
-    if(!button.dataset.pressed)return;
-    delete button.dataset.pressed;
-    squeeze?.cancel();
+  button.addEventListener('pointermove',e=>{
+    const p=press;
+    if(!movable||!p||p.id!==e.pointerId)return;
+    const dx=e.clientX-p.x,dy=e.clientY-p.y,d=Math.hypot(dx,dy);
+    if(d>5&&!p.moved){
+      p.moved=true;animation?.cancel();
+      button.dataset.dragging='1';
+    }
+    if(!p.moved)return;
     if(motion.matches)return;
-    squeeze=button.animate([
-      {transform:'scale(.955,1.03)'},
-      {transform:'scale(1.065,.965)',offset:.34},
-      {transform:'scale(.988,1.008)',offset:.70},
-      {transform:'scale(1)'}
-    ],{duration:425,easing:'linear'});
-  };
-  for(const e of ['pointerup','pointercancel','pointerleave','blur'])button.addEventListener(e,release);
+    // Elastic travel, limited by the viewport so the drop cannot leave the screen.
+    const scale=d?46*Math.tanh(d/46)/d:0;
+    p.tx=Math.max(5-p.rect.left,Math.min(innerWidth-5-p.rect.right,dx*scale));
+    p.ty=Math.max(4-p.rect.top,Math.min(innerHeight-4-p.rect.bottom,dy*scale));
+    const angle=Math.atan2(dy,dx)*180/Math.PI;
+    const stretch=Math.min(.29,d*.0055);
+    button.style.transform='translate3d('+unit(p.tx)+'px,'+unit(p.ty)+'px,0) rotate('+unit(angle)+'deg) scale('+unit(1+stretch)+','+unit(1-stretch*.46)+') rotate('+unit(-angle)+'deg)';
+    gloss(e,p);
+  });
+  function release(e){
+    const p=press;
+    if(!p||(e.pointerId!==undefined&&p.id!==e.pointerId))return;
+    press=null;
+    if(p.moved)blockClickUntil=performance.now()+550;
+    const start=getComputedStyle(button).transform;
+    delete button.dataset.pressed;
+    delete button.dataset.dragging;
+    animation?.cancel();
+    button.style.removeProperty('transform');
+    if(motion.matches||!button.animate)return;
+    animation=button.animate([
+      {transform:start==='none'?'scale(.96,1.025)':start},
+      {transform:'translate('+unit(-p.tx*.14)+'px,'+unit(-p.ty*.14)+'px) scale(1.065,.962)',offset:.56},
+      {transform:'translate('+unit(p.tx*.035)+'px,'+unit(p.ty*.035)+'px) scale(.988,1.01)',offset:.81},
+      {transform:'none'}
+    ],{duration:p.moved?430:350,easing:'linear'});
+  }
+  button.addEventListener('pointerup',release);
+  button.addEventListener('pointercancel',release);
+  button.addEventListener('lostpointercapture',release);
+  button.addEventListener('blur',release);
+  if(!movable)button.addEventListener('pointerleave',release);
+  button.addEventListener('click',e=>{
+    if(e.detail&&performance.now()<blockClickUntil){e.preventDefault();e.stopImmediatePropagation();}
+  },true);
 }
-
-
 
 // --- two-finger pinch zoom (tools/style-fixes.py) ---
 (function(){
