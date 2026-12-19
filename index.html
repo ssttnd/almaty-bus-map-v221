@@ -2750,6 +2750,15 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         p['hold'+end]=true;p['axisShoulder'+end]=true;
       }
     }
+    // On the curved Abay approach the lane axes already meet without
+    // a sideways transition. The blue merge must meet the wide edge
+    // at the junction, not at the remote point where drawing is split.
+    if(!perRoute)for(const g of groups)if(g.n===503&&g.theta<.026)for(const p of g.pairs){
+      if(p.secondary||p.la.edge!==1219||p.lb.edge!==1221||p.la.id!=='f0'||
+         !p.common.includes('34')||!p.axisContinue)continue;
+      const end=p.axisContinue;
+      p['hold'+end]=true;p['axisShoulder'+end]=true;p.direct=true;p.chordLimit=.06;
+    }
     // A slanted street runs through the junction outside this turn. Rather
     // than cut its ribbon with a corner, the turn follows it for a while:
     // one piece parallel to that street, right beside its nearest lane.
@@ -3059,12 +3068,25 @@ Microsoft TypeScript runtime helpers: Apache-2.0
           if(theta<.36)keepTrack(p,[a,b]);
         }
         else if((p.direct||theta<.025&&Math.abs(p.la.w-p.lb.w)<.03)&&
-          (th<.038||p.la.edge===417&&p.lb.edge===580&&p.common.includes('101')&&th<.05)&&
+          (th<(p.chordLimit??.038)||p.la.edge===417&&p.lb.edge===580&&p.common.includes('101')&&th<.05)&&
           Math.abs((b[1]-a[1])*p.dA[0]-(b[0]-a[0])*p.dA[1])<
           Math.max(.8,unit*.135,gap*Math.sin(th)*.8+unit*.10)){
           // A tiny difference between road tangents is not a lane
           // change: one chord avoids an artificial S at long fronts.
           path.lineTo(...b);keepTrack(p,[a,b]);
+        }
+        else if(p.chordLimit&&th<p.chordLimit){
+          // Wide fronts at low zoom expose more of Abay's real curve.
+          // One quadratic bend joins that curve without an inflection.
+          const h=Math.min(gap*.28,Math.max(unit*.5,gap*.22));
+          const u=[a[0]+p.dA[0]*h,a[1]+p.dA[1]*h],v=[b[0]-p.dB[0]*h,b[1]-p.dB[1]*h];
+          const c=u.map((x,i)=>(x+v[i])/2);
+          const c1=a.map((x,i)=>(x+2*c[i])/3),c2=b.map((x,i)=>(x+2*c[i])/3);
+          path.bezierCurveTo(...c1,...c2,...b);
+          keepTrack(p,Array.from({length:13},(_,i)=>{
+            const t=i/12,s=1-t;
+            return a.map((x,k)=>s*s*x+2*s*t*c[k]+t*t*b[k]);
+          }));
         }
         else if(th<.02||(theta<.065&&th<.18&&p.la.w!==p.lb.w&&
           Math.abs((b[1]-a[1])*p.dA[0]-(b[0]-a[0])*p.dA[1])<gap*.18)){
