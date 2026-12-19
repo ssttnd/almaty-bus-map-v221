@@ -2700,8 +2700,11 @@ Microsoft TypeScript runtime helpers: Apache-2.0
     }
     const places=[];
     for(const s of [...spots.values()].sort((a,b)=>b.routes.size-a.routes.size)){
-      let p=places.find(p=>Math.hypot(p.x-s.x,p.y-s.y)<JOIN);
-      if(!p)places.push(p={x:s.x,y:s.y,name:s.name,at:new Map()});
+      // Tulebayeva (228) is a separate boarding point, not the terminal
+      // cluster towards Kunaeva across the next blocks.
+      const separate=s.routes.has('228')&&Math.hypot(s.x-76675,s.y-37281)<15;
+      let p=places.find(p=>!p.separate&&!separate&&Math.hypot(p.x-s.x,p.y-s.y)<JOIN);
+      if(!p)places.push(p={x:s.x,y:s.y,name:s.name,at:new Map(),separate});
       for(const r of s.routes)if(!p.at.has(r))p.at.set(r,[s.x,s.y]);
     }
     const chains=new Map();
@@ -2782,7 +2785,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       return onward(r,2*a.i+end).length&&rest+beyond(r,2*a.i+end)>=500;
     })));
     // Termini of neighbouring places count as "nearby" for a shared line.
-    for(const a of anchors)a.near=anchors.filter(b=>b!==a&&Math.hypot(a.place.x-b.place.x,a.place.y-b.place.y)<400);
+    for(const a of anchors)a.near=anchors.filter(b=>b!==a&&!a.place.separate&&!b.place.separate&&Math.hypot(a.place.x-b.place.x,a.place.y-b.place.y)<400);
     return anchors;
   })();
 
@@ -2944,9 +2947,21 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       const STOP_REACH=joint&&js.length>1?60:20;   // metres; a stub needs more choice
       const lo=g.F[0],hi=Math.max(lo,L-g.F[1]);
       const trim=full.some(j=>j.trim);
-      const at0=(a.end===null||full.some(j=>j.inline))?Math.max(lo,Math.min(hi,a.frac*L)):!trim?a.end?hi:lo:
+      const at0=(a.end===null||a.place.separate||full.some(j=>j.inline))?Math.max(lo,Math.min(hi,a.frac*L)):!trim?a.end?hi:lo:
         shortStop(a,g,unit);
       if(full.length){
+        // Neighbours that end together share one bar; only a line that runs on
+        // between them parts it. A line that merely turns round here and goes
+        // back has no mark of its own and is closed by the same bar.
+        const ended=l=>full.some(j=>j.l===l)||a.end!==null&&
+          !ends[2*a.i+a.end].links.some(x=>l.routes.some(r=>x.routes.has(r)));
+        const runs=[],order=g.lanes.slice().sort((p,q)=>off(p)-off(q));let open=false;
+        for(const l of order){
+          if(!ended(l)){open=false;continue;}
+          const s=[off(l)-l.w/2,off(l)+l.w/2];
+          if(open)runs.at(-1)[1]=s[1];else runs.push(s);
+          open=true;
+        }
         const spans=full.map(j=>[off(j.l)-j.l.w/2,off(j.l)+j.l.w/2]).sort((p,q)=>p[0]-q[0]);
         for(let k=runs.length;k--;)if(!spans.some(q=>q[0]>=runs[k][0]-.01&&q[1]<=runs[k][1]+.01))runs.splice(k,1);
         const mid=(spans[0][0]+spans.at(-1)[1])/2,[x,y]=P(at0,mid);
