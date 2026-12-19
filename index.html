@@ -4766,7 +4766,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
     // inferred from the direction in which a graph edge was stored.
     if(el('showArrows').checked&&routeArrows.edgeCount===E.length&&scale>=(selected.size?.055:.14)){
       // Keep the newer street-by-street placement and spacing, independent of the glyph.
-      const rise=unit*(1.05+.25*smooth((scale-.8)/1.7)),streets=[],step=selected.size?175:225;
+      const rise=unit*(1.05+.25*smooth((scale-.8)/1.7)),streets=[],step=selected.size?200:255;
       const badgeScale=.48+.52*smooth((scale-.14)/.64);
       for(const [i,g] of G){
         const row=routeArrows.byEdge[i];
