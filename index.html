@@ -4705,6 +4705,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
     if(el('showArrows').checked&&routeArrows.edgeCount===E.length&&scale>=(selected.size?.055:.14)){
       // Keep the newer street-by-street placement and spacing, independent of the glyph.
       const rise=unit*(1.05+.25*smooth((scale-.8)/1.7)),streets=[],step=selected.size?175:225;
+      const badgeScale=.48+.52*smooth((scale-.14)/.64);
       for(const [i,g] of G){
         const row=routeArrows.byEdge[i];
         if(!row||!visSet.has(i)||terminal?.streets.has(i))continue;
@@ -4765,14 +4766,14 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         for(const m of spot){
           // the line is narrower here: some of its routes have just ended
           if(slim.some(c=>c.lane===m.l&&c.poly.some(q=>Math.hypot(q[0]-m.x,q[1]-m.y)<m.l.w+4)))continue;
-          const w=m.l.w,half=w/2+rise+1;
+          const w=m.l.w;
           const here=offset(c.g,m.l,c.s),roomOn=way=>Math.min(1e9,...c.g.lanes.filter(q=>q!==m.l&&(offset(c.g,q,c.s)-here)*way>0)
             .map(q=>Math.abs(offset(c.g,q,c.s)-here)-(q.w+w)/2));
           const way=sides.get(c.i+':'+m.l.id)||(selected.size?(roomOn(1)>=roomOn(-1)?1:-1):0);
           if(!way||roomOn(way)<rise*1.15){crowded++;continue;}
           visibleArrows.push({x:m.x,y:m.y,angle:m.angle,dir:m.dir,routes:m.routes,edge:c.i,anchor:c.f,color:m.l.color,w,side:-way*m.dir,rise});
-          const rx=Math.max(half,Math.abs(Math.cos(m.angle))*6+Math.abs(Math.sin(m.angle))*4.5+2);
-          const ry=Math.max(half,Math.abs(Math.sin(m.angle))*6+Math.abs(Math.cos(m.angle))*4.5+2);
+          const rx=badgeScale*(Math.abs(Math.cos(m.angle))*6+Math.abs(Math.sin(m.angle))*4.5)+2;
+          const ry=badgeScale*(Math.abs(Math.sin(m.angle))*6+Math.abs(Math.cos(m.angle))*4.5)+2;
           arrowBoxes.push([m.x-rx,m.y-ry,m.x+rx,m.y+ry]);
         }
       }
@@ -4782,6 +4783,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       for(const {x,y,angle,dir,color} of visibleArrows){
         const flip=Math.abs(angle)>Math.PI/2?-1:1,d=dir*flip;
         context.save();context.translate(x,y);context.rotate(angle+(flip<0?Math.PI:0));
+        context.scale(badgeScale,badgeScale);
         context.fillStyle='#fff';context.beginPath();context.roundRect(-6,-4.5,12,9,3);context.fill();
         context.strokeStyle=color;context.lineWidth=1;context.stroke();
         context.strokeStyle=color==='#f2b705'?'#493b16':color;context.lineWidth=1.25;context.lineCap='round';
