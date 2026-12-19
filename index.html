@@ -3262,180 +3262,162 @@ Microsoft TypeScript runtime helpers: Apache-2.0
     return {list:out,barW,joints,kept};
   }
 
-  // Terminal numbers use the same white capsule / route-colour rim as arrows.
+  // The layout follows the branch / crossbar; the text never turns with it.
   function terminalBadges(context,list,blocks,G,pad,lanes){
     if(!el('showTerminalBadges').checked||scale<(selected.size?.12:.20))return [];
-    const thresholds=scale<.30?1:scale<.48?2:scale<.78?4:Infinity;
-    const font=Math.min(11,Math.max(8.5,8.2+scale*3));
-    const rowH=font+4,padX=4.5,padY=2.4;
-    const mix=(c,r=.69)=>{
-      const rgb=[1,3,5].map((k,i)=>Math.round(r*parseInt(c.slice(k,k+2),16)+(1-r)*[18,38,44][i]));
-      return 'rgb('+rgb.join(',')+')';
-    };
-    const dot=(p,u)=>p[0]*u[0]+p[1]*u[1];
-    const unitVector=(a,b)=>{
-      const x=b[0]-a[0],y=b[1]-a[1],d=Math.hypot(x,y)||1;
-      return [x/d,y/d];
-    };
+    const full=scale>=.82,limit=scale<.30?1:scale<.50?2:3;
+    const named=scale<.50?9:6,font=full?10.5:9.5,titleFont=full?11.5:10;
+    const rowH=full?16:14,gap=3.5,padding=4;
+    const position=[0,1,2,3,4,5,6].map(i=>data.palette['f'+i]);
+    const namesByColor=r=>colors[r]||'#54716b';
+    const colorRGB=c=>[1,3,5].map(k=>parseInt(c.slice(k,k+2),16));
+    const tint=(c,b,f)=>'rgb('+colorRGB(c).map((v,k)=>Math.round(v*f+b[k]*(1-f))).join(',')+')';
+    const inkColor=c=>tint(c,[30,43,46],c==='#f2b705'?.35:.75);
+    const bg=c=>tint(c,[255,255,255],c==='#f2b705'?.19:.09);
+    const widthOf=a=>a.reduce((n,c,i)=>n+c.w+(i?gap:0),0);
+    const dot=(p,u)=>p[0]*u[0]+p[1]*u[1],sub=(a,b)=>[a[0]-b[0],a[1]-b[1]];
+    const dir=(a,b)=>{const [x,y]=sub(b,a),d=Math.hypot(x,y)||1;return [x/d,y/d];};
+    const move=(p,u,k)=>[p[0]+u[0]*k,p[1]+u[1]*k];
     const overlaps=(a,b)=>a[0]<b[2]&&a[2]>b[0]&&a[1]<b[3]&&a[3]>b[1];
-    // Prefer clear paper, not the opposite side of a dead-end line.
+    const boxAt=(x,y,w,h)=>[x-w/2-2,y-h/2-2,x+w/2+2,y+h/2+2];
+    const visible=([x,y])=>x+routeShiftX>=-pad-58&&x+routeShiftX<=width+pad+58&&
+      y+routeShiftY>=-pad-58&&y+routeShiftY<=height+pad+58;
     const strokes=[];
-    for(const l of lanes)for(let k=1;k<l.line.length;k++){
-      const a=l.line[k-1],b=l.line[k],w=l.w/2+1;
+    for(const l of lanes)for(let j=1;j<l.line.length;j++){
+      const a=l.line[j-1],b=l.line[j],w=l.w/2+1;
       strokes.push({a,b,w,box:[Math.min(a[0],b[0])-w,Math.min(a[1],b[1])-w,
         Math.max(a[0],b[0])+w,Math.max(a[1],b[1])+w]});
     }
-    const ink=[],off=(p,u,k)=>[p[0]+u[0]*k,p[1]+u[1]*k];
-    const dots=blocks.map(b=>[b.x-4.5,b.y-4.5,b.x+4.5,b.y+4.5]);
-    const visible=p=>p[0]+routeShiftX>=-pad-82&&p[0]+routeShiftX<=width+pad+82&&
-      p[1]+routeShiftY>=-pad-82&&p[1]+routeShiftY<=height+pad+82;
+    const hits=(q,{a,b,w,box})=>{
+      if(!overlaps(box,q))return false;
+      let lo=0,hi=1;
+      for(let i=0;i<2;i++){
+        const d=b[i]-a[i];
+        if(Math.abs(d)<.001){if(a[i]<q[i]-w||a[i]>q[i+2]+w)return false;continue;}
+        const u=(q[i]-w-a[i])/d,v=(q[i+2]+w-a[i])/d;
+        lo=Math.max(lo,Math.min(u,v));hi=Math.min(hi,Math.max(u,v));
+        if(lo>hi)return false;
+      }
+      return true;
+    };
+    const badges=[],otherStops=blocks.map(b=>[b.x,b.y]);
     context.save();
-    context.font='700 '+font+'px system-ui';
-    context.textAlign='center';context.textBaseline='middle';
+    context.textAlign='left';context.textBaseline='middle';
     for(const t of list.sort((a,b)=>b.routes.length-a.routes.length||a.x-b.x||a.y-b.y)){
-      const origin=[t.x,t.y];if(!visible(origin)||!t.bar)continue;
+      const p=[t.x,t.y];if(!t.bar||!visible(p))continue;
       const routes=[...new Set(t.routes)].filter(r=>!selected.size||selected.has(r)).sort(byNumber);
       if(!routes.length)continue;
-      const ribbon=r=>colors[r]||'#173d40';
-      const unique=new Set(),representative=routes.filter(r=>!unique.has(ribbon(r))&&unique.add(ribbon(r)));
-      const picks=routes.length<=thresholds?routes:[...new Set([...representative,...routes])].slice(0,thresholds).sort(byNumber);
-      const cells=picks.map(r=>({label:r,color:ribbon(r)}));
-      if(picks.length<routes.length)cells.push({label:'+'+(routes.length-picks.length)});
-      for(const c of cells)c.w=Math.max(font*1.10,context.measureText(c.label).width+7);
-      const rows=[[]],length=row=>row.reduce((n,c)=>n+c.w,0);
-      const limit=scale>=.78?Math.min(140,Math.max(92,width*.29)):105;
-      for(const c of cells){
-        if(rows.at(-1).length&&length(rows.at(-1))+c.w>limit)rows.push([]);
-        rows.at(-1).push(c);
+      const groups=new Map();
+      for(const r of routes){
+        const c=namesByColor(r);
+        if(!groups.has(c))groups.set(c,[]);
+        groups.get(c).push(r);
       }
-      const w=Math.max(...rows.map(length))+2*padX,h=rowH*rows.length+2*padY;
-      const cross=unitVector(...t.bar),along=[cross[1],-cross[0]];
-      const branched=t.kind==='branch'||t.kind==='loop';
-      const u=branched?along:cross,v=[-u[1],u[0]];
-      let angle=Math.atan2(u[1],u[0]);
-      if(angle>Math.PI/2+.001)angle-=Math.PI;
-      if(angle< -Math.PI/2-.001)angle+=Math.PI;
+      const bundle=[...groups.entries()].sort((a,b)=>position.indexOf(a[0])-position.indexOf(b[0]));
+      // Preserve colour diversity when only a few numbers fit.
+      const priority=[];
+      for(let i=0;i<routes.length;i++)for(const [,rs] of bundle)if(rs[i])priority.push(rs[i]);
+      const pick=new Set(full?routes:priority.slice(0,limit)),remaining=routes.length-pick.size;
+      context.font='700 '+font+'px system-ui';
+      const cells=[],textW=txt=>context.measureText(txt).width;
+      for(const [color,rs] of bundle){
+        const seen=rs.filter(r=>pick.has(r));
+        if(!seen.length)continue;
+        let part=[];
+        for(const label of seen){
+          const next=part.concat(label);
+          if(part.length&&(next.length>4||textW(next.join('  '))>105)){
+            const txt=part.join('  ');cells.push({color,txt,w:textW(txt)+9});part=[];
+          }
+          part.push(label);
+        }
+        const txt=part.join('  ');cells.push({color,txt,w:textW(txt)+9});
+      }
+      if(remaining){const txt='+'+remaining;cells.push({txt,w:textW(txt)+7});}
+      const compact=!remaining&&cells.length===1&&routes.length<named;
+      const rows=[[]],rowLimit=Math.min(full?148:114,Math.max(87,width*.37));
+      for(const cell of cells){
+        const row=rows.at(-1);
+        if(row.length&&widthOf(row)+gap+cell.w>rowLimit)rows.push([]);
+        rows.at(-1).push(cell);
+      }
+      let title=routes.length>=named?(t.name||'').trim():'';
+      context.font='650 '+titleFont+'px system-ui';
+      while(title.length>4&&textW(title)>rowLimit)title=title.replace(/…$/,'').slice(0,-1)+'…';
+      const titleH=title?titleFont+6:0;
+      const w=Math.max(...rows.map(widthOf),title?textW(title)+2:0)+2*(compact?0:padding),h=rows.length*rowH+2*(compact?0:padding)+titleH;
+      const cross=dir(...t.bar),along=[cross[1],-cross[0]],branch=t.kind==='branch'||t.kind==='loop';
+      const axis=branch?along:cross,normal=[-axis[1],axis[0]];
       const g=t.edge!==undefined?G.get(t.edge):null;
       let sign=1,ref=t.reference;
       if(g?.sp?.length>1){
-        const pts=g.sp.flat(),match=nearestOn(pts,t.x,t.y);
-        if(branched&&match){ref=match.slice(0,2);}
-        if(!branched&&!ref){
+        if(branch)ref=nearestOn(g.sp.flat(),...p).slice(0,2);
+        else if(!ref){
           const a=g.sp[0],b=g.sp.at(-1);
-          ref=Math.hypot(a[0]-t.x,a[1]-t.y)<Math.hypot(b[0]-t.x,b[1]-t.y)?
-            g.sp[1]:g.sp.at(-2);
+          ref=Math.hypot(...sub(a,p))<Math.hypot(...sub(b,p))?g.sp[1]:g.sp.at(-2);
         }
       }
-      if(ref)sign=dot([t.x-ref[0],t.y-ref[1]],v)<0?-1:1;
-      const distance=h/2+(branched?Math.hypot(t.bar[1][0]-t.bar[0][0],t.bar[1][1]-t.bar[0][1])/2:0)+5;
-      const rx=(Math.abs(u[0])*w+Math.abs(v[0])*h)/2+2,ry=(Math.abs(u[1])*w+Math.abs(v[1])*h)/2+2;
-      let pick=null,fallback=null;
-      for(const [sg,d,s] of [[sign,0,0],[sign,2,-w*.43],[sign,2,w*.43],[sign,9,0],
-                             [-sign,3,0],[sign,15,-w*.67],[sign,15,w*.67],[-sign,12,-w*.48],[-sign,12,w*.48],[sign,27,0],[sign,18,w*.86],[sign,18,-w*.86],[-sign,23,0]]){
-        const [x,y]=off(off(origin,v,sg*(distance+d)),u,s),box=[x-rx,y-ry,x+rx,y+ry];
-        if(!visible([x,y])||ink.some(q=>overlaps(box,q.box))||dots.some(q=>(q[0]!==t.x-4.5||q[1]!==t.y-4.5)&&overlaps(box,q)))continue;
-        const admit=(a,b,w0)=>{
-          const x0=dot([a[0]-x,a[1]-y],u),y0=dot([a[0]-x,a[1]-y],v);
-          const x1=dot([b[0]-x,b[1]-y],u),y1=dot([b[0]-x,b[1]-y],v);
-          let lo=0,hi=1;
-          for(const [m,d,edge] of [[x0,x1-x0,w/2+w0],[y0,y1-y0,h/2+w0]]){
-            if(Math.abs(d)<.001){if(Math.abs(m)>edge)return false;continue;}
-            const a=(-edge-m)/d,b=(edge-m)/d;
-            lo=Math.max(lo,Math.min(a,b));hi=Math.min(hi,Math.max(a,b));
-            if(lo>hi)return false;
-          }
-          return true;
-        };
-        const covered=strokes.some(q=>overlaps(box,q.box)&&admit(q.a,q.b,q.w));
-        if(covered){fallback??={x,y,box};continue;}
-        pick={x,y,box};break;
+      if(ref)sign=dot(sub(p,ref),normal)<0?-1:1;
+      const exit=[normal[0]*sign,normal[1]*sign];
+      const reach=u=>Math.min(w/(2*Math.max(.001,Math.abs(u[0]))),h/(2*Math.max(.001,Math.abs(u[1]))));
+      const wall=branch?Math.hypot(...sub(...t.bar))/2:2.4;
+      const direct=reach(exit)+wall+4;
+      let placed=null,fallback=null;
+      const candidates=[[1,0,0],[1,4,-.22],[1,4,.22],[1,8,0],[1,6,-.5],[1,6,.5],[-1,2,0],
+                       [1,15,-.45],[1,15,.45],[-1,8,-.45],[-1,8,.45],[1,25,0]]
+        .map(([side,out,s])=>move(move(p,exit,side*(direct+out)),axis,w*s));
+      const safeSides=[[1,0],[-1,0],[0,1],[0,-1]]
+        .sort((a,b)=>dot(b,exit)-dot(a,exit));
+      for(const u of safeSides){
+        const v=[-u[1],u[0]];
+        for(const n of [9,16,25])for(const d of [0,12,-12])
+          candidates.push(move(move(p,u,reach(u)+n),v,d));
       }
-      pick??=fallback;
-      if(!pick)continue;
-      const {x,y,box}=pick,c=Math.cos(angle),s=Math.sin(angle);
-      const hit=new Path2D();
-      hit.moveTo(x-c*w/2+s*h/2,y-s*w/2-c*h/2);
-      hit.lineTo(x+c*w/2+s*h/2,y+s*w/2-c*h/2);
-      hit.lineTo(x+c*w/2-s*h/2,y+s*w/2+c*h/2);
-      hit.lineTo(x-c*w/2-s*h/2,y-s*w/2+c*h/2);hit.closePath();
-      ink.push({x,y,origin,angle,box,hit,routes,size:[w,h],labels:rows.flat().map(c=>c.label),
-        edge:t.edge,kind:branched?'branch':'cap',name:t.name});
-      const rim=unique.size===1?mix(ribbon(routes[0]),.89):'#547171';
-      const delta=[x-t.x,y-t.y],d=Math.hypot(...delta),leader=unitVector(origin,[x,y]);
-      const near=d-Math.min(w/(2*Math.max(.001,Math.abs(dot(leader,u)))),h/(2*Math.max(.001,Math.abs(dot(leader,v)))));
-      if(near>9&&near<58){
-        const a=off(origin,leader,4),b=off(origin,leader,near-1.3);
-        context.strokeStyle=rim;context.lineWidth=.8;context.globalAlpha=.72;
-        context.beginPath();context.moveTo(...a);context.lineTo(...b);context.stroke();
-        context.globalAlpha=1;
+      for(const [x,y] of candidates){
+        const box=boxAt(x,y,w,h);
+        if(!visible([x,y])||badges.some(b=>overlaps(box,b.box))||
+          otherStops.some(q=>(q[0]!==p[0]||q[1]!==p[1])&&overlaps(box,boxAt(...q,5,5))))continue;
+        const n=strokes.filter(z=>hits(box,z)).length;
+        if(n){if(!fallback||n<fallback.n)fallback={x,y,box,n};continue;}
+        placed={x,y,box};break;
       }
-      context.save();context.translate(x,y);context.rotate(angle);
-      context.beginPath();context.roundRect(-w/2,-h/2,w,h,Math.min(6,h*.34));
-      context.fillStyle='#fff';context.fill();context.lineWidth=1;context.strokeStyle=rim;context.stroke();
+      placed??=fallback;if(!placed)continue;
+      const {x,y,box}=placed,shape=new Path2D();
+      shape.roundRect(x-w/2,y-h/2,w,h,Math.min(h/2,compact?8:7));
+      const dx=Math.max(Math.abs(x-p[0])-w/2,0),dy=Math.max(Math.abs(y-p[1])-h/2,0);
+      if(Math.hypot(dx,dy)>7&&Math.hypot(dx,dy)<30){
+        const target=[Math.max(x-w/2,Math.min(x+w/2,p[0])),Math.max(y-h/2,Math.min(y+h/2,p[1]))];
+        const start=move(p,dir(p,target),3.5);
+        context.strokeStyle='#879891';context.lineWidth=.75;context.beginPath();
+        context.moveTo(...start);context.lineTo(...target);context.stroke();
+      }
+      context.fillStyle='#fff';context.fill(shape);
+      const plain=groups.size===1&&title==='';
+      context.strokeStyle=plain?tint(cells[0].color||'#54716b',[113,141,137],.78):'#b4c2bd';
+      context.lineWidth=plain?1:.85;context.stroke(shape);
+      if(title){
+        context.font='650 '+titleFont+'px system-ui';context.fillStyle='#2c4944';
+        context.fillText(title,x-w/2+padding+1,y-h/2+padding+titleFont/2);
+      }
+      context.font='700 '+font+'px system-ui';
       rows.forEach((row,j)=>{
-        let left=-length(row)/2;
-        const y=-h/2+padY+rowH*(j+.5);
-        for(const c of row){
-          const x=left+c.w/2;left+=c.w;
-          context.fillStyle=c.color?mix(c.color,c.color==='#f2b705'?.31:.67):'#607373';
-          context.fillText(c.label,x,y-.65);
-          if(c.color){
-            const chip=Math.min(13,c.w-6);
-            context.beginPath();context.roundRect(x-chip/2,y+font*.46,chip,1.4,.65);
-            context.fillStyle=c.color;context.fill();
+        let left=title?x-w/2+padding:x-widthOf(row)/2;
+        const cy=y-h/2+(compact?0:padding)+titleH+rowH*(j+.5);
+        for(const cell of row){
+          if(!compact&&cell.color){
+            context.fillStyle=bg(cell.color);context.beginPath();
+            context.roundRect(left,cy-rowH/2,cell.w,rowH,3.75);context.fill();
           }
+          context.fillStyle=cell.color?inkColor(cell.color):'#647a73';
+          context.fillText(cell.txt,left+(cell.color?4.5:3.5),cy+.2);left+=cell.w+gap;
         }
       });
-      context.restore();
+      badges.push({x,y,origin:p,angle:0,box,hit:shape,routes,labels:[...pick,...(remaining?['+'+remaining]:[])],
+        edge:t.edge,kind:branch?'branch':'cap',name:t.name,caption:title||null});
     }
-    // Large termini get a quiet horizontal name, independent of the
-    // orientation of their numbered capsule.
-    const captionMin=scale<.48?9:6,captionBoxes=[];
-    context.font='650 '+(scale<.48?9.5:11)+'px system-ui';
-    for(const b of ink){
-      if(!b.name||b.routes.length<captionMin)continue;
-      const name=b.name.trim();
-      if(!name)continue;
-      const maxW=Math.min(182,width*.43);
-      let label=name;
-      while(context.measureText(label).width>maxW&&label.length>4)label=label.replace(/…?$/,'').slice(0,-1)+'…';
-      const w=context.measureText(label).width+12,h=scale<.48?15:18;
-      const [l,t,r,d]=b.box,[ax,ay]=b.origin;
-      const u=[Math.cos(b.angle),Math.sin(b.angle)],v=[-u[1],u[0]];
-      const away=dot([b.x-ax,b.y-ay],v)<0?-1:1;
-      const adjacent=(axis,half,side)=>[...off([b.x,b.y],axis,side*(half+(w*Math.abs(axis[0])+h*Math.abs(axis[1]))/2+4)),true];
-      const tries=[adjacent(v,b.size[1]/2,away),adjacent(v,b.size[1]/2,-away),
-        adjacent(u,b.size[0]/2,1),adjacent(u,b.size[0]/2,-1),
-        [(l+r)/2,t-h/2-3],[(l+r)/2,d+h/2+3],[l-w/2-4,(t+d)/2],[r+w/2+4,(t+d)/2]];
-      const free=([x,y,adj])=>{
-        const q=[x-w/2-2,y-h/2-1,x+w/2+2,y+h/2+1];
-        if(!visible([x,y])||ink.some(k=>(!adj||k!==b)&&overlaps(k.box,q))||captionBoxes.some(k=>overlaps(k,q))||dots.some(k=>overlaps(k,q)))return false;
-        return !strokes.some(({a,b,w,box})=>{
-          if(!overlaps(box,q))return false;
-          let lo=0,hi=1;
-          for(let i=0;i<2;i++){
-            const n=b[i]-a[i];
-            if(Math.abs(n)<.001){if(a[i]<q[i]-w||a[i]>q[i+2]+w)return false;continue;}
-            const p0=(q[i]-w-a[i])/n,p1=(q[i+2]+w-a[i])/n;
-            lo=Math.max(lo,Math.min(p0,p1));hi=Math.min(hi,Math.max(p0,p1));
-            if(lo>hi)return false;
-          }
-          return true;
-        });
-      };
-      const xy=tries.find(free);if(!xy)continue;
-      const [x,y]=xy,box=[x-w/2-2,y-h/2-1,x+w/2+2,y+h/2+1];
-      const path=new Path2D();path.roundRect(x-w/2,y-h/2,w,h,4);
-      context.fillStyle='#fbfcfa';context.fill(path);context.lineWidth=.75;context.strokeStyle='#778c88';context.stroke(path);
-      context.fillStyle='#294743';context.fillText(label,x,y);
-      captionBoxes.push(box);
-      b.caption={x,y,label,box,hit:path};
-    }
-
     context.restore();
-    return ink;
+    return badges;
   }
-
 
   window.strokeLG=function(context,pad){
     const perRoute=selected.size||el('lanes').checked;
@@ -4993,11 +4975,9 @@ Microsoft TypeScript runtime helpers: Apache-2.0
     drawnPaths=perRoute?[...routePaths]:[];
     const badges=terminalBadges(context,terminalMarks,blocks,G,pad,lanePaths);
     window.LG_TERMS.badges=badges;
-    for(const b of badges){
+    for(const b of badges)
       drawnRibbons.push({path:b.hit,width:0,fill:true,routes:b.routes,kind:'Конечная'});
-      if(b.caption)drawnRibbons.push({path:b.caption.hit,width:0,fill:true,routes:b.routes,kind:b.name});
-    }
-    const terminalBoxes=badges.flatMap(b=>b.caption?[b.box,b.caption.box]:[b.box]),arrowBoxes=terminalBoxes.slice(),visibleArrows=[];
+    const terminalBoxes=badges.map(b=>b.box),arrowBoxes=terminalBoxes.slice(),visibleArrows=[];
     window.LG_ARROWS=visibleArrows;
     // The direction is measured on the ordered CityBus trace, not
     // inferred from the direction in which a graph edge was stored.
