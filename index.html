@@ -3358,7 +3358,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         }
         if(closest<Infinity)projected.set(color,order);
       }
-      if(full)palette=palette.slice().sort((a,b)=>
+      palette=palette.slice().sort((a,b)=>
         (projected.get(a)??Infinity)-(projected.get(b)??Infinity)||position.indexOf(a)-position.indexOf(b));
       const hint=ref?[t.x-ref[0],t.y-ref[1]]:barV;
       const len=Math.hypot(...hint)||1;
@@ -3369,19 +3369,20 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         .map(w=>ink*(66+(w-66)*expand));
       const local=rect(t.x,t.y,455,455),near=tracks.filter(q=>overlaps(q.box,local));
       const adjacent=list.filter(b=>b!==t&&Math.abs(t.x-b.x)<230&&Math.abs(t.y-b.y)<230);
-      let best=null;
       const gapSteps=socket?Array.from({length:51},(_,i)=>i+2):
         [3,4,5,6,7,8,9,10,12,14,16,19,22,26,31,37,44,52];
       // A render can shorten the badge or glide away along the same axis,
       // but no zoom frame should reselect its side, tilt, or sideways slot.
-      const maxVisible=full?routes.length:Math.min(cap,routes.length);
-      const counts=(!full||scale<.92)?Array.from({length:maxVisible+1},(_,i)=>maxVisible-i):[maxVisible];
-      const wantTable=full&&palette.length>1;
-      const plans=widths.map((w,i)=>({w,index:i,table:false}));
-      if(wantTable)plans.unshift(...(columns?[{w:widths[0],index:0,table:true}]:widths.map((w,i)=>({w,index:i,table:true}))));
       const exit=hint[0]*barV[0]+hint[1]*barV[1]>=0?barV:barV.map(v=>-v);
       const sameSide=stub?[{u:exit,facing:1}]:sides;
-      for(const count of counts){
+      const layout=(num,expanded)=>{
+       let best=null;
+       const maxVisible=Math.min(num,routes.length);
+       const counts=(!expanded||scale<.92)?Array.from({length:maxVisible+1},(_,i)=>maxVisible-i):[maxVisible];
+       const wantTable=expanded&&palette.length>1;
+       const plans=widths.map((w,i)=>({w,index:i,table:false}));
+       if(wantTable)plans.unshift(...(columns?[{w:widths[0],index:0,table:true}]:widths.map((w,i)=>({w,index:i,table:true}))));
+       for(const count of counts){
         const visible=new Set(priority.slice(0,count));
         const cells=palette.flatMap(c=>groups.get(c).filter(r=>visible.has(r)).map(r=>cell(r,c)));
         if(routes.length>count)cells.push(cell('+'+(routes.length-count)));
@@ -3391,18 +3392,27 @@ Microsoft TypeScript runtime helpers: Apache-2.0
           if(table&&count!==routes.length)continue;
           const capCols=Math.max(1,Math.floor((rowBudget-2*sidePad+gap)/(slot+gap)));
           const preferred=cells.length>=9?6:cells.length>=5?3:cells.length===4?2:cells.length;
-          const cols=Math.max(1,Math.min(capCols,full?preferred:cells.length));
-          if(!full&&cells.length>cols)continue;
+          const cols=Math.max(1,Math.min(capCols,expanded?preferred:cells.length));
+          if(!expanded&&cells.length>cols)continue;
           const rows=[];
           if(table){
             const batches=palette.map(c=>cells.filter(a=>a.c===c));
             if(columns){
               const n=Math.max(...batches.map(b=>b.length));
               for(let i=0;i<n;i++)rows.push(batches.map(b=>b[i]||{label:'',w:slot,empty:true}));
-            }else for(const batch of batches){
-              for(let i=0;i<batch.length;i+=cols)rows.push(batch.slice(i,i+cols));
+            }else {
+              const room=Math.min(6,capCols);
+              for(let i=0;i<batches.length;i++){
+                const a=batches[i],b=batches[i+1];
+                // Compact adjacent short groups without losing their order
+                // or their individual route-colour chips.
+                if(b&&(a.length===1||b.length===1)&&a.length+b.length<=room){
+                  rows.push([...a,...b]);i++;continue;
+                }
+                for(let j=0;j<a.length;j+=room)rows.push(a.slice(j,j+room));
+              }
             }
-          }else if(full&&cells.length>cols){
+          }else if(expanded&&cells.length>cols){
             for(let start=0;start<cells.length;){
               const c=cells[start].c;
               let end=start+1;
@@ -3443,7 +3453,26 @@ Microsoft TypeScript runtime helpers: Apache-2.0
           }
         }
         if(best)break;
-      }
+       }
+       return best;
+      };
+      const phase=[[.30,.045,1,2],[.50,.050,2,3],[.82,.085,3,Infinity]].find(([s,w])=>Math.abs(scale-s)<w);
+      let best=null,layers=null;
+      if(phase&&routes.length>phase[2]){
+        const [mid,range,lo,hi]=phase,m=smooth((scale-mid+range)/(2*range));
+        const a=layout(lo,false),b=layout(hi,hi===Infinity);
+        if(a&&b&&Math.abs(a.angle-b.angle)<.015&&a.axis[0]*b.axis[0]+a.axis[1]*b.axis[1]>.99){
+          const mix=(p,q)=>p+(q-p)*m,base=m<.5?a:b;
+          const w=mix(a.w,b.w),h=mix(a.h,b.h),x=mix(a.x,b.x),y=mix(a.y,b.y);
+          const c=Math.cos(base.angle),s=Math.sin(base.angle);
+          const box=rect(x,y,w*Math.abs(c)+h*Math.abs(s)+3,w*Math.abs(s)+h*Math.abs(c)+3);
+          if(!near.some(q=>hits(box,q,{x,y,c,s,w,h}))&&!info.some(q=>overlaps(box,q.box))){
+            best={...base,x,y,w,h,box,capGap:mix(a.capGap,b.capGap),lateral:mix(a.lateral,b.lateral)};
+            if(JSON.stringify(a.rows)!==JSON.stringify(b.rows))layers=[[a,1-m],[b,m]];
+          }
+        }
+        best??=m<.5?(a||b):(b||a);
+      }else best=layout(full?routes.length:cap,full);
       if(!best)continue;
       const {x,y,box,angle,w,h,rows,table,capGap,axis,lateral}=best,shape=new Path2D();
       if(!measureOnly&&!socket&&!stub)terminalSockets.set(key,{angle,u:axis,lateral:lateral/ink});
@@ -3462,9 +3491,13 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       context.lineWidth=(mono?.9:.8)*ink;context.stroke(shape);
       const shown=rows.flat().map(c=>c.label).filter(s=>s&&s[0]!=='+');
       const orient=shown.length>0&&shown.every(s=>/^[0689]+$/.test(s));
-      rows.forEach((row,j)=>{
-        let a=-w/2+sidePad;
-        const cy=-h/2+1.5*ink+rowH*(j+.5);
+      const paintRows=({rows,w:rw,h:rh},alpha)=>{
+       if(alpha<=.01)return;
+       context.save();context.clip(shape);context.globalAlpha*=alpha;
+       context.scale(Math.min(1,w/rw),Math.min(1,h/rh));
+       rows.forEach((row,j)=>{
+        let a=-rw/2+sidePad;
+        const cy=-rh/2+1.5*ink+rowH*(j+.5);
         for(let i=0;i<row.length;){
           const start=i,left=a,c=row[i].c;
           while(i<row.length&&row[i].c===c)a+=row[i++].w+gap;
@@ -3484,10 +3517,14 @@ Microsoft TypeScript runtime helpers: Apache-2.0
             pos+=token.w+gap;
           }
         }
-      });
+       });
+       context.restore();
+      };
+      for(const [p,alpha] of layers||[[best,1]])paintRows(p,alpha);
       context.restore();
       context.restore();
       info.push({x,y,origin:[t.x,t.y],angle,box,hit,routes,ink,opacity,
+        blend:layers?.map(([p,alpha])=>[p.rows.flat().map(c=>c.label).filter(Boolean),alpha]),
         labels:rows.flat().map(c=>c.label).filter(Boolean),orientationMark:orient,table,grid:rows.map(row=>row.map(c=>[c.label,c.w])),edge:t.edge,
         kind:t.kind==='branch'||t.kind==='loop'?'branch':'cap',name:t.name,key:t.key,source:t,width:w,barAngle:long,capGap,axis,lateral});
     }
