@@ -5520,6 +5520,14 @@ const terminalLabs=new Map();
       p.secondary=!!q?.secondary;
       if(p.secondary)continue;
       if(q){p.fork=q.fork;p.junction=q.junction;p.stem=q.stem;p.direct=q.direct;p.axisContinue=q.axisContinue;}
+      // At Raiymbek–Suyunbay the short crossings already need the whole
+      // junction. Join the lane axes with single corners in the overview.
+      const [jx,jy]=LG.nodes[group.n];
+      if(!perRoute&&group.theta>=.36&&Math.hypot(jx-77082.53,jy-36522.84)<5){
+        p.compactCorner=true;
+        p.junction='T';
+        continue;
+      }
       for(const e of ['a','b'])hardStep(p,e,group.theta);
       // A branch keeps the width of its narrower arm. Nest the
       // constant-width stroke on the turning side of the wider ribbon.
@@ -5805,6 +5813,7 @@ const terminalLabs=new Map();
     };
     // That bend, rounded, as the line of the branch up to the far side.
     const bent=(p,q,far,track)=>{
+      if(p.compactCorner)return null;
       const b=bends(p);if(!b)return null;
       const {t,d,K,ahead}=b;
       let room=Infinity;
