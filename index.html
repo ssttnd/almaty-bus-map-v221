@@ -3632,7 +3632,10 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       const len=Math.hypot(...hint)||1;
       const sides=[barV,barV.map(a=>-a),barU,barU.map(a=>-a)]
         .map(u=>({u,facing:(hint[0]*u[0]+hint[1]*u[1])/len})).sort((a,b)=>b.facing-a.facing);
-      const expand=smooth((scale-.44)/.39),wide=stub&&expand>.01&&routes.length>=4;
+      // The wide end of a horizontal approach can fit rows even at a
+      // distant zoom. Try them first; collision tests decide when to stack.
+      const roomyRows=stub&&routes.length>=6&&!preferColumns;
+      const expand=roomyRows?1:smooth((scale-.44)/.39),wide=stub&&expand>.01&&routes.length>=4;
       const widths=routes.length===1?[Math.max(15*ink,context.measureText(routes[0]).width+8*ink)]:
         [...new Set([...(wide?(routes.length>=8?[172,144,114,88]:[118,96,78]):[])
           .map(w=>ink*(66+(w-66)*expand)),...[66,51,39,29].map(w=>w*ink)])];
