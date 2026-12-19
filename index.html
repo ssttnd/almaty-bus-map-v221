@@ -654,6 +654,14 @@ main{--rail-x:max(14px,calc(env(safe-area-inset-left) + 8px));--rail-y:max(14px,
  #dockLayers{grid-area:1/4}
  #mapPanel{border-radius:22px}
 }
+
+/* Keep our rounded liquid press feedback, not the browser's rectangle. */
+#dock button,#dockSearch,#dockSearch input,#mapPanel button,#mapPanel label,#mapPanel select,#badge a{
+  -webkit-tap-highlight-color:transparent;
+}
+#dock button,#mapPanel button,#badge a{touch-action:manipulation}
+#mapPanel button:focus-visible,#badge a:focus-visible{outline:2px solid #354d72;outline-offset:2px}
+#mapPanel button:active,#badge a:active{background-color:#dbe7ffa8}
 </style>
 <main><nav id="dock" class="map-glass" aria-label="Управление картой">
   <span id="dockBubble" aria-hidden="true"></span>
