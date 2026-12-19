@@ -88,9 +88,9 @@ input[type=range]{vertical-align:middle}
 <div id="results"></div>
 <section id="details"></section>
 <div id="routeList" aria-label="Маршруты"></div>
-<details id="settings"><summary>Слои и оформление</summary><fieldset><input id="showAxes" type="checkbox" autocomplete="off" hidden><input id="axesRamps" type="checkbox" autocomplete="off" hidden><label><input id="lanes" type="checkbox" autocomplete="off"> Отдельные полосы маршрутов</label><label>Промежутки (проба)<select id="gapMode" autocomplete="off"><option value="plain">обычные</option><option value="some" selected>одинаковые где можно</option><option value="all">одинаковые везде</option></select></label><input id="allTurns" type="checkbox" autocomplete="off" checked hidden><label><input id="showArrows" type="checkbox" autocomplete="off" checked> Стрелки направления</label><input id="newTermini" type="checkbox" autocomplete="off" checked hidden><label><input id="showStops" type="checkbox" autocomplete="off" checked> Показать остановки</label><label><input id="showBasemap" type="checkbox" autocomplete="off" checked> Подложка</label><label id="offlineToggle" hidden><input id="forceOffline" type="checkbox" autocomplete="off"> Автономная подложка вместо OSM</label><label>Приглушить подложку<input id="veil" type="range" min="0" max="0.85" step="0.05" value="0.45"></label></fieldset></details>
+<details id="settings"><summary>Слои и оформление</summary><fieldset><input id="showAxes" type="checkbox" autocomplete="off" hidden><input id="axesRamps" type="checkbox" autocomplete="off" hidden><label><input id="lanes" type="checkbox" autocomplete="off"> Отдельные полосы маршрутов</label><label>Промежутки (проба)<select id="gapMode" autocomplete="off"><option value="plain">обычные</option><option value="some" selected>одинаковые где можно</option><option value="all">одинаковые везде</option></select></label><input id="allTurns" type="checkbox" autocomplete="off" checked hidden><label><input id="showArrows" type="checkbox" autocomplete="off" checked> Стрелки направления</label><input id="newTermini" type="checkbox" autocomplete="off" checked hidden><label><input id="showStops" type="checkbox" autocomplete="off"> Показать остановки</label><label><input id="showTermini" type="checkbox" autocomplete="off"> Конечные</label><label><input id="showBasemap" type="checkbox" autocomplete="off" checked> Подложка</label><label id="offlineToggle" hidden><input id="forceOffline" type="checkbox" autocomplete="off"> Автономная подложка вместо OSM</label><label>Приглушить подложку<input id="veil" type="range" min="0" max="0.85" step="0.05" value="0.45"></label></fieldset></details>
 <div id="ribbonLegend"><span>Маршрутов в ленте на участке</span><ul id="ribbonWidths"></ul></div>
-<p class="note">Т — троллейбус<br>Shift + клик оставит один маршрут</p></aside><div id="stage"><button id="collapse" aria-label="Свернуть панель" title="Свернуть панель">◀</button><label id="terminusToggle"><input id="showTermini" type="checkbox" autocomplete="off"><span aria-hidden="true">◆</span> Конечные</label><canvas id="map" aria-label="Интерактивная карта маршрутов Алматы"></canvas>
+<p class="note">Т — троллейбус<br>Shift + клик оставит один маршрут</p></aside><div id="stage"><button id="collapse" aria-label="Свернуть панель" title="Свернуть панель">◀</button><canvas id="map" aria-label="Интерактивная карта маршрутов Алматы"></canvas>
 <div id="zoom"><button id="home" title="Центр Алматы" aria-label="Центр Алматы">⌂</button><button id="plus" aria-label="Приблизить">+</button><button id="minus" aria-label="Отдалить">−</button></div>
 <div id="hint"></div><div id="badge"><span id="baseStatus" role="status"></span><a href="https://www.openstreetmap.org/copyright">© OpenStreetMap</a> · <a href="https://openmaptiles.org/">© OpenMapTiles</a> · <a href="https://citybus.tha.kz/">CityBus</a></div>
 </div></main>
@@ -2703,10 +2703,8 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       const ordinary=[...s.routes].filter(r=>!(LG.schematicTermini||[]).some(t=>
         t.members.some(([id,x,y])=>id===r&&Math.hypot(s.x-x,s.y-y)<15)));
       if(!ordinary.length)continue;
-      // Keep the original Valikhanova terminus of 133 on its own route.
-      const own=ordinary.includes('133')&&Math.hypot(s.x-76965,s.y-37254)<15;
-      let p=places.find(p=>!own&&!p.own&&Math.hypot(p.x-s.x,p.y-s.y)<JOIN);
-      if(!p)places.push(p={x:s.x,y:s.y,name:s.name,at:new Map(),own});
+      let p=places.find(p=>Math.hypot(p.x-s.x,p.y-s.y)<JOIN);
+      if(!p)places.push(p={x:s.x,y:s.y,name:s.name,at:new Map()});
       for(const r of ordinary)if(!p.at.has(r))p.at.set(r,[s.x,s.y]);
     }
     const chains=new Map();
@@ -2794,7 +2792,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       return onward(r,2*a.i+end).length&&rest+beyond(r,2*a.i+end)>=500;
     })));
     // Termini of neighbouring places count as "nearby" for a shared line.
-    for(const a of anchors)a.near=anchors.filter(b=>b!==a&&!a.place.schematic&&!b.place.schematic&&!a.place.own&&!b.place.own&&Math.hypot(a.place.x-b.place.x,a.place.y-b.place.y)<400);
+    for(const a of anchors)a.near=anchors.filter(b=>b!==a&&!a.place.schematic&&!b.place.schematic&&Math.hypot(a.place.x-b.place.x,a.place.y-b.place.y)<400);
     return anchors;
   })();
 
@@ -3044,7 +3042,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         // The mark stands at the last stop; towards the middle of the block it
         // may move only a little, or as far as it must to fit in at all.
         const want0=centre+head*(need-after)/2;
-        let tip=Math.max(spot-STOP_REACH*scale,Math.min(spot+STOP_REACH*scale,want0));
+        let tip=a.place.schematic?want0:Math.max(spot-STOP_REACH*scale,Math.min(spot+STOP_REACH*scale,want0));
         const [first0,last0]=head>0?[lo+margin+need,hi-margin-after]:[lo+margin+after,hi-margin-need];
         tip=first0>last0?want0:Math.max(first0,Math.min(last0,tip));
         const n=B.normal(tip),fixed=TERM_SIDES.find(t=>a.routes.has(t.route)&&Math.hypot(a.place.x-t.x,a.place.y-t.y)<300),
