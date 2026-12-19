@@ -108,6 +108,13 @@ aside .toolbar #all{min-height:35px;border-radius:10px}
 #zoom,#collapse{border:1px solid #39514d;box-shadow:0 7px 18px #122b2a25}
 @media(max-width:680px){header h1{font-size:19px}aside{padding:10px;gap:8px}.settings-body{padding:5px 8px 8px}}
 
+
+/* Legibility on the dark sidebar, including native form controls. */
+aside input[type=search],#settings select{background:#263436;color:#eff7f5;border-color:#455a56;color-scheme:dark}
+aside input[type=search]::placeholder{color:#a9bcb7;opacity:1}
+#ribbonLegend,.note{color:#a9bcb7}
+#ribbonLegend .sample i{background:#6e9e94}
+#routePanel .chip:not([aria-pressed=true]){background:#263436;color:#f0f7f5}
 </style>
 <header><svg class="brandmark" width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><rect x=".5" y=".5" width="35" height="35" rx="10" fill="#173e39" stroke="#3e6b61"/><path d="M8 26v-6a7 7 0 0 1 7-7h13" fill="none" stroke="#9cebd4" stroke-linecap="round" stroke-width="2.8"/><path d="M16 27v-4a4 4 0 0 1 4-4h8" fill="none" stroke="#56adf4" stroke-linecap="round" stroke-width="2.8"/><circle cx="27.5" cy="13" r="2.65" fill="#f7fbfa" stroke="#173e39" stroke-width="1.2"/></svg><h1>Алматы</h1><span>Схема транспорта</span><small id="stats"></small></header>
 <main><aside>
@@ -3036,24 +3043,35 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       if(full.length){
         const singleSeam=(LG.terminalSeams||[]).some(([,,i,end,r])=>
           a.i===i&&a.end===end&&a.routes.has(r)&&full.length===g.lanes.length);
-        // Neighbours that end together share one bar; only a line that runs on
-        // between them parts it. A line that merely turns round here and goes
-        // back has no mark of its own and is closed by the same bar.
-        const ended=l=>a.place.terminalGroup||singleSeam||full.some(j=>j.l===l)||a.end!==null&&
-          !ends[2*a.i+a.end].links.some(x=>l.routes.some(r=>x.routes.has(r)));
-        const runs=[],order=g.lanes.slice().sort((p,q)=>off(p)-off(q));let open=false;
-        for(const l of order){
-          if(!ended(l)){open=false;continue;}
-          const s=[off(l)-l.w/2,off(l)+l.w/2];
-          if(open)runs.at(-1)[1]=s[1];else runs.push(s);
-          open=true;
+        const whole=full.length===g.lanes.length&&a.end!==null&&
+          (a.place.terminalGroup||singleSeam||nodeEnds.get(ends[2*a.i+a.end].node).length===1);
+        // A ribbon's geometry can end at this plane without the passenger
+        // service ending here. Only marked ribbons participate in the bar.
+        const marked=new Set(full.map(j=>j.l)),atPort=a.end!==null&&!full.some(j=>j.inline)&&!whole;
+        const zero=P(at0,0),n=at(g.sp,g.cum,at0).n;
+        const laneSpan=l=>{
+          const p=l.line.at(a.end?-1:0);
+          const o=atPort?(p[0]-zero[0])*n[0]+(p[1]-zero[1])*n[1]:off(l);
+          return [o-l.w/2,o+l.w/2];
+        };
+        const order=g.lanes.map(l=>[l,laneSpan(l)]).sort((a,b)=>a[1][0]-b[1][0]);
+        const spans=[],runs=[],unmarked=[];
+        let prev=null;
+        for(const [l,span] of order){
+          if(!marked.has(l)){prev=null;unmarked.push(span);continue;}
+          spans.push(span);
+          if(prev&&(whole||atPort||span[0]-prev[1]<unit*.5))prev[1]=span[1];
+          else{prev=[...span];runs.push(prev);}
         }
-        const spans=full.map(j=>[off(j.l)-j.l.w/2,off(j.l)+j.l.w/2]).sort((p,q)=>p[0]-q[0]);
-        for(let k=runs.length;k--;)if(!spans.some(q=>q[0]>=runs[k][0]-.01&&q[1]<=runs[k][1]+.01))runs.splice(k,1);
         const mid=(spans[0][0]+spans.at(-1)[1])/2,[x,y]=P(at0,mid);
         out.push({kind:'bar',x,y,i:a.i,name:a.place.name,count:runs.length,branches:[],
           routes:full.flatMap(j=>[...j.routes,...j.extra]),
-          bars:runs.map(([p,q])=>[P(at0,p-pad),P(at0,q+pad)])});
+          bars:runs.map(([p,q])=>{
+            const safe=barW*.5+1;
+            const lower=unmarked.filter(v=>v[1]<p).map(v=>v[1]+safe);
+            const upper=unmarked.filter(v=>v[0]>q).map(v=>v[0]-safe);
+            return [P(at0,Math.min(p,Math.max(p-pad,...lower))),P(at0,Math.max(q,Math.min(q+pad,...upper)))];
+          })});
       }
       if(part.length){
       const stub=part.length>1,B=blockOf(a,part,G),{P,lo,hi}=B,spot=B.from(a.frac*L);
@@ -5155,22 +5173,6 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         linkPaths.push({path,w:b.w,routes:b.routes,color:b.color,kind:'Конечная'});
       }
       for(const t of list){
-        // A turnback can end in the same plane without being part of
-        // the terminal bar. Use the real ink edges of the marked tracks.
-        const bare=(LG.unmarkedTurnbacks||[]).find(([i])=>i===t.i);
-        if(bare&&t.kind==='bar'&&t.bars.length===1){
-          const g=G.get(t.i),[p,q]=t.bars[0],d=Math.hypot(q[0]-p[0],q[1]-p[1])||1;
-          const n=[(q[0]-p[0])/d,(q[1]-p[1])/d],end=bare[1],off=z=>(z[0]-p[0])*n[0]+(z[1]-p[1])*n[1];
-          const caps=g.lanes.filter(l=>l.routes.some(r=>t.routes.includes(r))).map(l=>{
-            const c=off(l.line.at(end?-1:0));
-            return [c-l.w/2,c+l.w/2];
-          });
-          if(caps.length){
-            const at=s=>[p[0]+s*n[0],p[1]+s*n[1]];
-            const low=Math.min(...caps.map(u=>u[0])),high=Math.max(...caps.map(u=>u[1]));
-            t.bars=[[at(low),at(high)]];[t.x,t.y]=at((low+high)/2);
-          }
-        }
         const path=new Path2D();
         for(const [p,q] of t.bars){path.moveTo(...p);path.lineTo(...q);}
         holdCap(path,barW);
