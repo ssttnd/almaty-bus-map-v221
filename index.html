@@ -3828,7 +3828,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       const paintRows=({rows,rw,rh},alpha)=>{
        if(alpha<=.01)return;
        context.save();context.clip(shape);context.globalAlpha*=alpha;
-       const pitch=rowH;
+       const pitch=rowH,frames=[];
        rows.forEach((row,j)=>{
         let a=-rw/2+sidePad;
         const cy=(j-(rows.length-1)/2)*pitch;
@@ -3836,10 +3836,11 @@ Microsoft TypeScript runtime helpers: Apache-2.0
           const start=i,left=a,c=row[i].c;
           while(i<row.length&&row[i].c===c)a+=row[i++].w+gap;
           if(c&&!mono){
-            // Color is a group key, not a second treatment for the digits.
-            context.fillStyle=tint(c,[238,241,245],.88);
-            const h=rowH*.52;
-            context.beginPath();context.roundRect(left-.1*ink,cy-h/2,1.05*ink,h,.5*ink);context.fill();
+            const right=a-gap,y=cy-rowH/2+inset,h=rowH-2*inset;
+            const above=table==='columns'?frames.find(f=>f.c===c&&
+              Math.abs(f.x-left)<.1&&Math.abs(f.right-right)<.1&&Math.abs(f.bottom+2*inset-y)<.1):null;
+            if(above)above.bottom=y+h;
+            else frames.push({c,x:left,right,y,bottom:y+h});
           }
           let pos=left;
           for(const token of row.slice(start,i)){
@@ -3854,6 +3855,12 @@ Microsoft TypeScript runtime helpers: Apache-2.0
           }
         }
        });
+       context.lineWidth=.72*ink;
+       for(const f of frames){
+         context.strokeStyle=tint(f.c,[244,246,250],.80);
+         const mw=f.right-f.x,mh=f.bottom-f.y,d=.36*ink;
+         context.beginPath();context.roundRect(f.x+d,f.y+d,mw-2*d,mh-2*d,Math.min(chipRadius,mh/2-d));context.stroke();
+       }
        context.restore();
       };
       paintRows(best,1);
