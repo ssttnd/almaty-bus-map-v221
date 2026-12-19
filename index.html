@@ -15,6 +15,11 @@ aside{display:flex;flex-direction:column;gap:14px;padding:18px;background:#fff;o
 input[type=search],select,button{font:inherit;padding:8px 10px;border:1px solid #c9d8d0;background:white;border-radius:7px;color:inherit}
 button{cursor:pointer}
 button:hover{background:var(--soft)}
+#terminusToggle{position:absolute;top:14px;left:58px;z-index:2;display:inline-flex;align-items:center;gap:7px;min-height:36px;padding:0 10px;border:1px solid #c9d8d0;border-radius:7px;background:#fff;box-shadow:0 2px 8px #182e2a14;font-weight:600;cursor:pointer}
+#terminusToggle:has(input:checked){border-color:#946214;background:#fff4c7}
+#terminusToggle span{color:#855400;font-size:13px}
+.terminusList{font-size:12px;line-height:1.45;padding-left:18px;margin:8px 0}
+.terminusList button{text-align:left;padding:4px 6px}
 button[aria-pressed=true]{background:#24534a;color:white}
 fieldset{flex-shrink:0;border:0;padding:10px 0;margin:0;display:grid;gap:10px}
 .toolbar{display:flex;gap:6px;flex-wrap:wrap}
@@ -85,7 +90,7 @@ input[type=range]{vertical-align:middle}
 <div id="routeList" aria-label="Маршруты"></div>
 <details id="settings"><summary>Слои и оформление</summary><fieldset><label id="axesToggle" hidden><input id="showAxes" type="checkbox"> Оси улиц (только граф)</label><label id="axesRampsToggle" hidden><input id="axesRamps" type="checkbox"> Исходные съезды OSM</label><label><input id="lanes" type="checkbox"> Отдельные полосы маршрутов</label><label><input id="allTurns" type="checkbox"> Все повороты на пересечениях</label><label><input id="showStops" type="checkbox" checked> Показать остановки</label><label><input id="showBasemap" type="checkbox" checked> Подложка</label><label id="offlineToggle" hidden><input id="forceOffline" type="checkbox"> Автономная подложка вместо OSM</label><label>Приглушить подложку<input id="veil" type="range" min="0" max="0.85" step="0.05" value="0.45"></label></fieldset></details>
 <div id="ribbonLegend"><span>Маршрутов в ленте на участке</span><ul id="ribbonWidths"></ul></div>
-<p class="note">Т — троллейбус<br>Shift + клик оставит один маршрут</p></aside><div id="stage"><button id="collapse" aria-label="Свернуть панель" title="Свернуть панель">◀</button><canvas id="map" aria-label="Интерактивная карта маршрутов Алматы"></canvas>
+<p class="note">Т — троллейбус<br>Shift + клик оставит один маршрут</p></aside><div id="stage"><button id="collapse" aria-label="Свернуть панель" title="Свернуть панель">◀</button><label id="terminusToggle"><input id="showTermini" type="checkbox"><span aria-hidden="true">◆</span> Конечные</label><canvas id="map" aria-label="Интерактивная карта маршрутов Алматы"></canvas>
 <div id="zoom"><button id="home" title="Центр Алматы" aria-label="Центр Алматы">⌂</button><button id="plus" aria-label="Приблизить">+</button><button id="minus" aria-label="Отдалить">−</button></div>
 <div id="hint"></div><div id="badge"><span id="baseStatus" role="status"></span><a href="https://www.openstreetmap.org/copyright">© OpenStreetMap</a> · <a href="https://openmaptiles.org/">© OpenMapTiles</a> · <a href="https://citybus.tha.kz/">CityBus</a></div>
 </div></main>
@@ -386,6 +391,25 @@ const ribbonWidths=[
   {max:8,px:12,label:'5–8'}, {max:Infinity,px:14.5,label:'9+'}
 ];
 const selected = new Set();
+// Original CityBus direction endpoints, not the snapped stop layer
+// or the schematic terminus bars. Co-located endpoints get one marker.
+const originalTermini=new Map(),terminiByRoute=new Map();
+for(const r of keys)for(const stops of Object.values(data.directions[r]||{})){
+  if(!stops.length)continue;
+  for(const [end,row] of [['Начало',stops[0]],['Конец',stops.at(-1)]]){
+    const [,name,x,y]=row;
+    if(!Number.isFinite(x)||!Number.isFinite(y))continue;
+    const id=x+','+y;
+    if(!originalTermini.has(id))originalTermini.set(id,{x,y,names:new Set(),byRoute:new Map()});
+    const t=originalTermini.get(id);
+    t.names.add(name);
+    if(!t.byRoute.has(r))t.byRoute.set(r,new Map());
+    t.byRoute.get(r).set(end+'|'+name,{end,name});
+    if(!terminiByRoute.has(r))terminiByRoute.set(r,new Set());
+    terminiByRoute.get(r).add(t);
+  }
+}
+let visibleTermini=[];
 function baseLayer(lines,closed=false) {
   const groups=new Map();
   for(const line of lines) {
@@ -534,7 +558,15 @@ function details() {
     close.className='close';close.ariaLabel=activeStop||activeRibbon?'Закрыть':'Убрать маршрут';panel.append(close);
   }
   if(activeStop) {
-    panel.append(text('h2',activeStop[2]));
+    panel.append(text('h2',activeStop.terminus?'Конечная: '+activeStop[2]:activeStop[2]));
+    if(activeStop.terminus){
+      const routes=text('ul','');routes.className='terminusList';
+      for(const r of activeStop[3]){
+        const roles=[...activeStop.terminus.byRoute.get(r).values()];
+        routes.append(text('li',r+' · '+roles.map(x=>x.end+': '+x.name).join(' / ')));
+      }
+      panel.append(routes);
+    }
     const controls=text('div',''); controls.className='toolbar';
     for (const r of activeStop[3]) if(data.routes[r]) controls.append(routeButton(r));
     panel.append(controls);
@@ -549,6 +581,18 @@ function details() {
   }
   if(!focus) return;
   panel.append(text('h2','№ '+focus+' · '+data.routes[focus].join(' — ')));
+  if(el('showTermini').checked&&terminiByRoute.has(focus)){
+    const ends=text('ul','');ends.className='terminusList';
+    for(const t of terminiByRoute.get(focus)){
+      const at=text('li',''),roles=[...t.byRoute.get(focus).values()];
+      at.append(button(roles.map(x=>x.end+': '+x.name).join(' / '),()=>{
+        cx=t.x;cy=t.y;scale=Math.max(scale,.4);pinned=null;
+        activeStop=terminalItem(t,[focus]);details();render();
+      }));
+      ends.append(at);
+    }
+    panel.append(ends);
+  }
   const variants=Object.entries(data.directions[focus]||{}).filter(([,stops])=>stops.length);
   if (!variants.length) {
     panel.append(text('p','В CityBus нет списка остановок по этому маршруту.'));
@@ -736,6 +780,7 @@ function nearestOn(pts,x,y){
 }
 function stopPoint(stop,routes){
   const [x,y]=screen(stop[0],stop[1]);
+  if(stop.terminus)return [x,y];
   if(routes){
     const X=stop[0]*scale,Y=stop[1]*scale,near=[];
     for(const i of edgesOfStop(stop)){
@@ -752,6 +797,35 @@ function stopPoint(stop,routes){
   }
   const [dx,dy]=stopShift.get(stop)||[0,0];
   return [x+dx,y+dy];
+}
+function terminalItem(t,routes){
+  return Object.assign([t.x,t.y,[...t.names].join(' / '),routes,'terminal'],{terminus:t});
+}
+function paintOriginalTermini(){
+  visibleTermini=[];
+  if(!el('showTermini').checked)return;
+  const occupied=new Set(),r=selected.size?6:scale<.055?3.4:4.8;
+  ctx.save();ctx.font='600 11px system-ui';
+  for(const t of originalTermini.values()){
+    const routes=[...t.byRoute.keys()].filter(r=>!selected.size||selected.has(r));
+    if(!routes.length)continue;
+    const [x,y]=screen(t.x,t.y);
+    if(x< -r||x>width+r||y< -r||y>height+r)continue;
+    const item=terminalItem(t,routes);
+    visibleTermini.push(item);
+    ctx.beginPath();ctx.moveTo(x,y-r);ctx.lineTo(x+r,y);ctx.lineTo(x,y+r);ctx.lineTo(x-r,y);ctx.closePath();
+    ctx.lineJoin='round';ctx.strokeStyle='#ffffff';ctx.lineWidth=3;ctx.stroke();
+    ctx.fillStyle='#ffce56';ctx.fill();ctx.strokeStyle='#583709';ctx.lineWidth=1.2;ctx.stroke();
+    if(selected.size||scale>=.3){
+      const col=Math.floor(x/80),row=Math.floor(y/19),cell=col+','+row;
+      if(occupied.has(cell))continue;
+      for(let i=col-1;i<=col+1;i++)occupied.add(i+','+row);
+      const label=routes.length>5?routes.slice(0,5).join(' · ')+' +'+(routes.length-5):routes.join(' · ');
+      ctx.lineWidth=3;ctx.strokeStyle='#fff';ctx.strokeText(label,x+r+3,y-4);
+      ctx.fillStyle='#583709';ctx.fillText(label,x+r+3,y-4);
+    }
+  }
+  ctx.restore();
 }
 function paintStops(context,pad) {
   const found=[], occupied=new Set();
@@ -844,6 +918,7 @@ function draw() {
   }[source]:'';
   if(baseStatus.textContent!==message) baseStatus.textContent=message;
   if(data.axes&&el('showAxes').checked) paintAxes(); else {cachedRoutes();if(showBasemap&&source==="offline") drawLandmarks();traceTurn();}
+  paintOriginalTermini();
   const highlighted=pinned||activeStop;
   if(highlighted) {
     const [x,y]=stopPoint(highlighted);
@@ -882,8 +957,14 @@ function zoom(f,x=width/2,y=height/2,live=false){
   render();
 }
 function hitStop(x,y){
-  let best=8, found=null;
-  for(const stop of markers){
+  let best=9, found=null;
+  for(const stop of visibleTermini){
+    const [a,b]=screen(stop[0],stop[1]),d=Math.hypot(a-x,b-y);
+    if(d<best){best=d;found=stop;}
+  }
+  if(found)return found;
+  best=8;
+  for(const stop of el('showAxes').checked?[]:markers){
     const [a,b]=stopPoint(stop);
     const d=Math.hypot(a-x,b-y);
     if(d<best){best=d;found=stop;}
@@ -911,13 +992,13 @@ canvas.addEventListener('pointermove',e=>{
     el('hint').style.display='none';
     return;
   }
-  const stop=!el('showAxes').checked&&hitStop(e.offsetX,e.offsetY), hint=el('hint');
+  const stop=(!el('showAxes').checked||el('showTermini').checked)&&hitStop(e.offsetX,e.offsetY), hint=el('hint');
   const ribbon=!stop&&hitRibbon(e.offsetX,e.offsetY);
   setHoverTurn(ribbon?.key);
   canvas.style.cursor=stop||ribbon?'pointer':'grab';
   hint.style.display=stop||ribbon?'block':'none';
   if(stop||ribbon) {
-    hint.textContent=stop?stop[2]+' · '+stop[3].join(', '):
+    hint.textContent=stop?(stop.terminus?'Конечная: ':'')+stop[2]+' · '+stop[3].join(', '):
       (ribbon.kind||'Участок')+' · '+[...ribbon.routes].sort(byNumber).join(', ');
     hint.style.left=Math.min(e.offsetX+12,width-hint.offsetWidth-5)+'px';
     hint.style.top=Math.max(3,e.offsetY-hint.offsetHeight-8)+'px';
@@ -928,9 +1009,9 @@ canvas.addEventListener('pointerleave',()=>{
 });
 canvas.addEventListener('pointercancel',()=>{drag=null;render();});
 canvas.addEventListener('pointerup',e=>{
-  if(drag&&!drag[4]&&!el('showAxes').checked){
+  if(drag&&!drag[4]&&(!el('showAxes').checked||el('showTermini').checked)){
     activeStop=hitStop(e.offsetX,e.offsetY); activeRibbon=null; pinned=null;
-    if(!activeStop){
+    if(!activeStop&&!el('showAxes').checked){
       ctx.save(); ctx.setTransform(1,0,0,1,0,0);ctx.lineCap='round';ctx.lineWidth=7;
       const x=e.offsetX-routeShiftX,y=e.offsetY-routeShiftY;
       const hit=drawnPaths.findLast(([,path])=>ctx.isPointInStroke(path,x,y));
@@ -973,6 +1054,10 @@ if(data.axes){el('axesToggle').hidden=false;el('axesRampsToggle').hidden=false;}
 el('showAxes').onchange=()=>{el('hint').style.display='none';render();};el('axesRamps').onchange=render;
 el('allTurns').onchange=()=>{setHoverTurn(null);activeRibbon=null;details();render();};
 el('showStops').onchange=render;el('showBasemap').onchange=render;
+el('showTermini').onchange=()=>{
+  if(!el('showTermini').checked&&activeStop?.terminus)activeStop=null;
+  el('hint').style.display='none';details();render();
+};
 const forceOffline=el('forceOffline');
 el('offlineToggle').hidden=!onlineBasemap;
 forceOffline.checked=localStorage.getItem('map-force-offline')==='1';
@@ -2028,10 +2113,11 @@ Microsoft TypeScript runtime helpers: Apache-2.0
     // instead of painting a step over the corner.
     for(const g of groups)if(g.theta<.024)for(const p of g.pairs){
       const kunaev=g.n===330&&p.la.edge===606&&p.lb.edge===607&&p.la.id==='f0';
-      if(p.secondary||!kunaev&&(!p.axisContinue||p.common.length!==1))continue;
-      const wide=kunaev?'b':p.axisContinue,small=wide==='a'?'b':'a';
+      const brusilov=g.n===503&&p.la.edge===1219&&p.lb.edge===1221&&p.la.id==='f0';
+      if(p.secondary||!(kunaev||brusilov)&&(!p.axisContinue||p.common.length!==1))continue;
+      const wide=kunaev||brusilov?'b':p.axisContinue,small=wide==='a'?'b':'a';
       const l=p['l'+small],m=p['l'+wide],k=p['k'+small],j=p['k'+wide];
-      if(!kunaev&&(l.routes.length!==2||m.routes.length<4))continue;
+      if(!(kunaev||brusilov)&&(l.routes.length!==2||m.routes.length<4))continue;
       const feeds=(localGroups.get(g.n)||[]).filter(h=>h.theta>1.1&&h.theta<2.05)
         .flatMap(h=>h.pairs.filter(q=>!q.secondary&&q.la.id===l.id&&(q.ka===j||q.kb===j)));
       if(feeds.length!==1)continue;
@@ -2092,7 +2178,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
           }
         }
         if(!clear)continue;
-        if(kunaev){p.axisContinue=wide;p.direct=true;}
+        if(kunaev||brusilov){p.axisContinue=wide;p.direct=true;}
         for(const [a,o] of edits){const id=portId(a.edge,a);at.set(id,[o,o]);axisLocks.add(id);}
         for(const g of groups)if(g.theta<.025)for(const h of g.pairs){
           if(h===p||h.secondary||h.junction||!edits.has(h.la)&&!edits.has(h.lb))continue;
@@ -2758,6 +2844,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
          !p.common.includes('34')||!p.axisContinue)continue;
       const end=p.axisContinue;
       p['hold'+end]=true;p['axisShoulder'+end]=true;p.direct=true;p.chordLimit=.06;
+      p.mergeShoulder='132';
     }
     // A slanted street runs through the junction outside this turn. Rather
     // than cut its ribbon with a corner, the turn follows it for a while:
@@ -3320,6 +3407,26 @@ Microsoft TypeScript runtime helpers: Apache-2.0
           const x=a[0]-q[0],y=a[1]-q[1],u=(x*d[1]-y*d[0])/den,t=(x*vy-y*vx)/den;
           if(u<-.001||u>1.001||t<.25||Math.abs(t-plane)>Math.max(l.w*2.8,unit*7))continue;
           if(Math.abs(t-plane)<dist){dist=Math.abs(t-plane);stop=t;}
+        }
+      }
+      if(p.mergeShoulder){
+        // At this merge the orange crossing is farther along the road.
+        // Stop where the visible blue branch becomes tangent, not at
+        // the centre of the unrelated crossing beyond it.
+        const turn=(groupsAtNode.get(ends[k].node)||[]).flatMap(g=>g.pairs)
+          .find(q=>!q.secondary&&q.common.includes(p.mergeShoulder)&&q.ops&&
+            (q.ka===k||q.kb===k));
+        if(turn){
+          const trace=points(turn.ops);
+          if(turn.ka===k)trace.reverse();
+          for(let i=1;i<trace.length;i++){
+            const a=trace[i-1],b=trace[i],x=b[0]-a[0],y=b[1]-a[1],len=Math.hypot(x,y);
+            if(len<.09||(x*d[0]+y*d[1])/len>-.985)continue;
+            const tangent=proj(a);
+            if(tangent>.25&&Math.abs(tangent-plane)<Math.max(l.w*2.8,unit*7)){
+              stop=Math.min(stop,tangent+Math.min(.35,p.w*.1));break;
+            }
+          }
         }
       }
       p['holdCross'+e]=dist!==Infinity;
