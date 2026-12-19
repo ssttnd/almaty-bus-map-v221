@@ -710,6 +710,53 @@ main{--rail-x:max(14px,calc(env(safe-area-inset-left) + 8px));--rail-y:max(14px,
 @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
  .map-edge-blur{display:none}
 }
+/* Untinted glass. Every inner capsule shares the same inset and radius. */
+#dock,#mapPanel,#badge.map-glass{
+  --glass-ink:#1d1d1d;--glass-sub:#333;--glass-solid:#fff;
+  background:radial-gradient(ellipse at var(--lamp-x) var(--lamp-y),#ffffff27,transparent 66%),#ffffff14;
+  border-color:#ffffffcc;
+  box-shadow:inset 0 0 0 1px #ffffff42,inset 0 -3px 8px #fff2,0 4px 15px #0002;
+}
+#mapPanel{background-color:#ffffff68}
+#badge.map-glass{color:#202020;padding:4px 8px}
+#badge.map-glass a:hover{color:#111}
+#dockBrand .map-symbol{
+  background:#ffffff1c;color:#202020;
+  box-shadow:inset 0 0 0 1px #ffffff65,0 0 0 1px #00000015;
+}
+#dockSearch{
+  background:#ffffff23;
+  box-shadow:inset 0 0 0 1px #ffffff80,0 0 0 1px #00000011;
+  border-radius:22px;
+}
+#dockSearch:focus-within{background:#ffffff45;outline-color:#4b4b4b}
+#dockSearch input::placeholder,#dockSearch svg{color:#303030}
+#dockSearch svg,#dockBrand svg,#dock .dock-tool svg{filter:drop-shadow(0 0 2px #ffffffba)}
+#dockSearch input{text-shadow:0 0 3px #fffc}
+#dock .dock-tool,#dockClose{
+  background:transparent;
+  box-shadow:inset 0 0 0 1px #ffffff57,0 0 0 1px #0000000d;
+  border-radius:22px;
+}
+#dock .dock-tool:hover,#dockClose:hover,#dock .dock-tool[aria-expanded=true]{
+  background:#ffffff2d;
+}
+#dockBubble{background:#ffffff2c;box-shadow:inset 0 0 0 1px #ffffff65,0 2px 5px #0002}
+#dock .dock-tool[data-pressed],#dockClose[data-pressed]{
+  background:radial-gradient(ellipse at var(--drop-x,50%) var(--drop-y,50%),#ffffffb9 0%,#ffffff59 35%,#ffffff1c 76%);
+  box-shadow:inset 0 1px 1px #fff,inset 0 -3px 6px #ffffff37,0 0 12px #ffffff82,0 2px 9px #0003;
+}
+#dock button:focus-visible,#dockClose:focus-visible,#mapPanel button:focus-visible,#badge a:focus-visible{outline-color:#434343}
+@media(max-width:680px){
+ #dock{grid-template-columns:44px minmax(0,1fr) 44px 44px;gap:5px}
+ #dockBrand{width:44px;height:44px}
+ #dockBrand .map-symbol{width:44px;height:44px;border-radius:22px}
+ #dockSearch{height:44px;padding:0 9px;gap:6px}
+}
+@media(forced-colors:active){
+ #dockBrand .map-symbol,#dockSearch,#dock .dock-tool,#dockClose{color:CanvasText;border:1px solid CanvasText;background:Canvas}
+ #dockSearch input::placeholder,#dockSearch svg,#badge.map-glass{color:CanvasText}
+}
 </style>
 <main><nav id="dock" class="map-glass" aria-label="Управление картой">
   <span id="dockBubble" aria-hidden="true"></span>
@@ -1863,11 +1910,11 @@ for(const button of document.querySelectorAll('#dock button,#dockClose')){
     if(!p.moved)return;
     if(motion.matches)return;
     // Elastic travel, limited by the viewport so the drop cannot leave the screen.
-    const scale=d?46*Math.tanh(d/46)/d:0;
+    const scale=d?4*Math.tanh(d/15)/d:0;
     p.tx=Math.max(5-p.rect.left,Math.min(innerWidth-5-p.rect.right,dx*scale));
     p.ty=Math.max(4-p.rect.top,Math.min(innerHeight-4-p.rect.bottom,dy*scale));
     const angle=Math.atan2(dy,dx)*180/Math.PI;
-    const stretch=Math.min(.29,d*.0055);
+    const stretch=Math.min(.105,d*.003);
     button.style.transform='translate3d('+unit(p.tx)+'px,'+unit(p.ty)+'px,0) rotate('+unit(angle)+'deg) scale('+unit(1+stretch)+','+unit(1-stretch*.46)+') rotate('+unit(-angle)+'deg)';
     gloss(e,p);
   });
@@ -1884,10 +1931,10 @@ for(const button of document.querySelectorAll('#dock button,#dockClose')){
     if(motion.matches||!button.animate)return;
     animation=button.animate([
       {transform:start==='none'?'scale(.96,1.025)':start},
-      {transform:'translate('+unit(-p.tx*.14)+'px,'+unit(-p.ty*.14)+'px) scale(1.065,.962)',offset:.56},
+      {transform:'translate('+unit(-p.tx*.14)+'px,'+unit(-p.ty*.14)+'px) scale(1.035,.978)',offset:.56},
       {transform:'translate('+unit(p.tx*.035)+'px,'+unit(p.ty*.035)+'px) scale(.988,1.01)',offset:.81},
       {transform:'none'}
-    ],{duration:p.moved?430:350,easing:'linear'});
+    ],{duration:p.moved?320:300,easing:'linear'});
   }
   button.addEventListener('pointerup',release);
   button.addEventListener('pointercancel',release);
