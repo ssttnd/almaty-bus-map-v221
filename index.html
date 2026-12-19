@@ -1866,7 +1866,13 @@ if (/\b(?:HeadlessChrome|Chrome|Chromium|Edg|OPR)\//.test(navigator.userAgent)&&
           const t=Math.max(0,Math.min(1,depth/bevel));
           const shift=.17*Math.sin(Math.PI*t**.72)**1.5;
           const nx=(out?ox/out:qx>qy?1:0)*Math.sign(x),ny=(out?oy/out:qy>=qx?1:0)*Math.sign(y);
-          data.data[i]=Math.round(127.5-255*nx*shift);data.data[i+1]=Math.round(127.5-255*ny*shift);data.data[i+2]=128;data.data[i+3]=255;
+          // A normal-only bevel slides a vertical line along itself at a horizontal
+          // rim. A small tangential magnification bends it sideways at the lip.
+          // The existing progressive profile keeps the whole center undeformed.
+          const side=2*x/w;
+          const magnify=side/(.28+.72*Math.abs(side));
+          const bend=.72*shift*ny*ny*magnify;
+          data.data[i]=Math.round(127.5-255*(nx*shift+bend));data.data[i+1]=Math.round(127.5-255*ny*shift);data.data[i+2]=128;data.data[i+3]=255;
         }
         ctx.putImageData(data,0,0);
         lens.image.setAttribute('width',w);lens.image.setAttribute('height',h);
