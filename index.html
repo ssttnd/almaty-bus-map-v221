@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<html lang="ru"><meta charset="utf-8"><meta name="color-scheme" content="only light"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Маршруты общественного транспорта Алматы</title>
 <style>*{box-sizing:border-box}
 body{margin:0;font:14px "Segoe UI",system-ui,sans-serif;color:#183735;background:#f3f6f1}
@@ -592,11 +592,52 @@ main{--rail-x:max(14px,calc(env(safe-area-inset-left) + 8px));--rail-y:max(14px,
  #dock,#mapPanel,#badge.map-glass{background:#f7f9fc!important;border-color:#76849b!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
 }
 
+
+/* Keep controls readable on the light map, including OS/browser dark modes. */
+:root{color-scheme:only light}
+#dock,#mapPanel,#badge.map-glass{
+  color-scheme:only light;
+  --glass-ink:#111a2c;
+  --glass-sub:#273650;
+  --glass-solid:#fafbff;
+  background:radial-gradient(ellipse at 8% 0%,#ffffff55,transparent 64%),linear-gradient(148deg,#ffffff32,#edf0ff30 42%,#9aaefe32);
+  border-color:#ffffffbb;
+  box-shadow:inset 0 1px 2px #fff,inset 0 -4px 10px #7b96e332,inset 3px 1px 8px #ffffff5c,0 4px 16px #2a38622a;
+}
+#dockBrand b,#dockSearch input,#dockSearch input::placeholder,#dock button,#dockRoutes[aria-expanded=true],#dockLayers[aria-expanded=true],#mapPanel .panel-heading,#dockClose,#badge.map-glass{
+  color:var(--glass-ink);
+  -webkit-text-fill-color:currentColor;
+}
+#dockBrand b{text-shadow:0 0 4px #fff,0 0 11px #fffffff0}
+#dockBrand .map-symbol{
+  color:#fff;
+  background:linear-gradient(145deg,#778ffc,#435bd2);
+  box-shadow:inset 1px 1px 1px #d4e1fdbb,inset -2px -3px 7px #7595fa,0 2px 6px #475ab143;
+}
+#dockSearch{background:#f9fbffdb;box-shadow:inset 0 0 0 1px #24375840}
+#dockSearch input::placeholder{color:#35445f;opacity:1}
+#dockSearch svg{color:#283750}
+#dockSearch input{padding-right:0}
+#dock .dock-tool,#dockClose{
+  background:#f8faffbc;
+  box-shadow:inset 0 1px 1px #ffffffe8,inset 0 0 0 1px #2a427429;
+}
+#dock .dock-tool:hover,#dockClose:hover,#dock .dock-tool[aria-expanded=true]{background:#edf2ffef}
+#dock .dock-tool[data-pressed]{background:radial-gradient(ellipse at var(--drop-x,50%) var(--drop-y,50%),#fff,#c5d4ffdb 68%)}
+#mapPanel{background-color:#f7f9ffc2}
+#badge.map-glass{background-color:#f7f9ff73}
+@media(forced-colors:active){
+ #dock,#mapPanel,#badge.map-glass{color-scheme:light dark;background:Canvas!important;color:CanvasText!important;border:1px solid CanvasText!important;backdrop-filter:none!important}
+ #dockBrand b,#dockSearch input,#dockSearch input::placeholder,#dock button,#dockClose,#mapPanel .panel-heading,#badge a{color:CanvasText!important;text-shadow:none}
+ #dockSearch,#dock .dock-tool,#dockBrand .map-symbol{background:Canvas;border:1px solid CanvasText;color:CanvasText}
+}
+
+
 </style>
 <main><nav id="dock" class="map-glass" aria-label="Управление картой">
   <span id="dockBubble" aria-hidden="true"></span>
   <div id="dockBrand"><span class="map-symbol"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 16v-3a5 5 0 0 1 5-5h9M10 18v-3a2 2 0 0 1 2-2h7"/><circle cx="19" cy="8" r="1.2" fill="currentColor" stroke="none"/></svg></span><b>Маршруты общественного транспорта Алматы</b></div>
-  <label id="dockSearch"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.8" cy="10.8" r="5.7"/><path d="m15.1 15.1 4 4"/></svg><input id="search" type="search" placeholder="Маршрут или остановка" aria-label="Маршрут или остановка"></label>
+  <label id="dockSearch"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.8" cy="10.8" r="5.7"/><path d="m15.1 15.1 4 4"/></svg><input id="search" type="search" placeholder="Маршрут, остановка" aria-label="Маршрут или остановка"></label>
   <button class="dock-tool" id="dockRoutes" type="button" aria-label="Маршруты" aria-controls="mapPanel" aria-expanded="false" title="Маршруты"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1" fill="currentColor" stroke="none"/><circle cx="4" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="4" cy="18" r="1" fill="currentColor" stroke="none"/></svg><span>Маршруты</span></button>
   <button class="dock-tool" id="dockLayers" type="button" aria-label="Слои" aria-controls="mapPanel" aria-expanded="false" title="Слои"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 7h17M3.5 12h17M3.5 17h17"/><circle cx="8" cy="7" r="2" fill="var(--glass-solid)"/><circle cx="15" cy="12" r="2" fill="var(--glass-solid)"/><circle cx="10" cy="17" r="2" fill="var(--glass-solid)"/></svg><span>Слои</span></button>
 </nav>
@@ -1002,7 +1043,7 @@ const areas=data.areas.map(lines=>baseLayer(lines,true));
 let focus = '', activeStop = null, activeRibbon = null, directionKey = '', pinned = null;
 let cx=0, cy=0, scale=0.025, width=1, height=1, frame=0, ratio=1;
 let markers=[], drawnPaths=[], drawnRibbons=[], drag=null;
-let routeShiftX=0, routeShiftY=0;
+let routeShiftX=0, routeShiftY=0, routePreviewScale=1;
 function text(tag,value) {
   const node=document.createElement(tag);
   node.textContent=value;
@@ -1235,21 +1276,44 @@ function composite(view,pad){
   ctx.drawImage(view.canvas,(view.x-cx)*scale-pad,(view.y-cy)*scale-pad,
                 width+2*pad,height+2*pad);
 }
+
+function routePlacement(view){
+  const factor=scale/view.scale;
+  const w=view.sizeX*factor,h=view.sizeY*factor;
+  return {x:(view.x-cx)*scale+(width-w)/2,y:(view.y-cy)*scale+(height-h)/2,w,h,factor};
+}
+function liveRouteView(style){
+  // Reuse the last exact (or overscanned preview) layer at the new camera
+  // transform. Only rebuild during a gesture if it cannot cover the viewport.
+  for(const view of routeViews){
+    if(view.style!==style||view.incomplete||view.viewWidth!==width||view.viewHeight!==height)continue;
+    const p=routePlacement(view);
+    if(p.factor>=.70&&p.factor<=1.48&&p.x<=.01&&p.y<=.01&&
+       p.x+p.w>=width-.01&&p.y+p.h>=height-.01)return view;
+  }
+  return null;
+}
 function cachedRoutes(){
-  // Terminal cut-outs must erase route ink only, including during wheel zoom.
-  const pad=zoomTimer?0:dragPadding();
+  // Terminal cut-outs never erase the base map, including during live zoom.
+  const pad=zoomTimer?Math.min(225,Math.max(110,Math.ceil(Math.max(width,height)*.15))):dragPadding();
   const style=window.LG_LEVEL+"|"+el('gapMode').value+"|"+el('allTurns').checked+"|"+el('lanes').checked+'|'+el('showStops').checked+'|'+el('showArrows').checked+'|'+el('showTerminalBadges').checked+'|'+[...selected].join(',');
-  const view=cachedView(routeViews,pad,style,(context,margin)=>{
-    context.lineCap='round';context.lineJoin='round';
-    paintRoutes(context,margin);
-    return {paths:drawnPaths,ribbons:drawnRibbons,stops:paintStops(context,margin)};
-  });
+  let view=zoomTimer&&liveRouteView(style);
+  if(!view){
+    view=cachedView(routeViews,pad,style,(context,margin)=>{
+      context.lineCap='round';context.lineJoin='round';
+      paintRoutes(context,margin);
+      return {paths:drawnPaths,ribbons:drawnRibbons,stops:paintStops(context,margin)};
+    });
+    view.viewWidth=width;view.viewHeight=height;
+  }
   drawnPaths=view.metadata.paths;
   drawnRibbons=view.metadata.ribbons;
   markers=view.metadata.stops;
   routeShiftX=width/2-cx*scale;
   routeShiftY=height/2-cy*scale;
-  composite(view,pad);
+  const p=routePlacement(view);
+  routePreviewScale=p.factor;
+  ctx.drawImage(view.canvas,p.x,p.y,p.w,p.h);
 }
 function dot(x,y,r,fill,stroke,context=ctx) {
   context.beginPath();context.arc(x,y,r,0,2*Math.PI);
@@ -1413,8 +1477,9 @@ function traceTurn(){
   if(!turn?.trace) return;
   ctx.save();
   ctx.translate(routeShiftX,routeShiftY);
+  ctx.scale(routePreviewScale,routePreviewScale);
   ctx.lineJoin='round';ctx.lineCap='round';
-  const w=Math.max(3,Math.min(10,turn.width*.65));
+  const w=Math.max(3,Math.min(10,turn.width*.65))/routePreviewScale;
   for(const [color,stroke] of [['white',w+3],[turn.color,w]]){
     ctx.strokeStyle=color;ctx.lineWidth=stroke;ctx.stroke(turn.trace);
   }
@@ -1493,9 +1558,9 @@ function hitRibbon(x,y){
   if(el('showAxes').checked||!drawnRibbons.length) return null;
   ctx.save();ctx.setTransform(1,0,0,1,0,0);
   const match=drawnRibbons.findLast(r=>{
-    if(r.fill)return ctx.isPointInPath(r.path,x-routeShiftX,y-routeShiftY);
+    if(r.fill)return ctx.isPointInPath(r.path,(x-routeShiftX)/routePreviewScale,(y-routeShiftY)/routePreviewScale);
     ctx.lineWidth=Math.max(r.width,4);
-    return ctx.isPointInStroke(r.path,x-routeShiftX,y-routeShiftY);
+    return ctx.isPointInStroke(r.path,(x-routeShiftX)/routePreviewScale,(y-routeShiftY)/routePreviewScale);
   });
   ctx.restore();return match;
 }
@@ -1532,7 +1597,7 @@ canvas.addEventListener('pointerup',e=>{
     activeStop=hitStop(e.offsetX,e.offsetY); activeRibbon=null; pinned=null;
     if(!activeStop&&!el('showAxes').checked){
       ctx.save(); ctx.setTransform(1,0,0,1,0,0);ctx.lineCap='round';ctx.lineWidth=7;
-      const x=e.offsetX-routeShiftX,y=e.offsetY-routeShiftY;
+      const x=(e.offsetX-routeShiftX)/routePreviewScale,y=(e.offsetY-routeShiftY)/routePreviewScale;
       const hit=drawnPaths.findLast(([,path])=>ctx.isPointInStroke(path,x,y));
       ctx.restore();
       const ribbon=hitRibbon(e.offsetX,e.offsetY);
