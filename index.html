@@ -770,6 +770,23 @@ main{--rail-x:max(14px,calc(env(safe-area-inset-left) + 8px));--rail-y:max(14px,
 @media(forced-colors:active){
  #dockRoutes[aria-expanded=true],#dockLayers[aria-expanded=true],#dock .dock-tool,#dockClose,#dockBrand .map-symbol,#dockSearch input::placeholder,#dockSearch svg,#badge.map-glass{color:CanvasText}
 }
+/* Specular arcs drawn over the existing material, not an extra backdrop pass. */
+#dock,#mapPanel,#badge.map-glass,#dockSearch,#dock .dock-tool,#dockBrand .map-symbol,#dockClose{
+  --glint-width:1px;
+  --glint-rim:conic-gradient(from -18deg at 50% 50%,#fff 0deg,#ffffff20 42deg,#ffffff14 112deg,#ffffffbb 153deg,#fff 183deg,#ffffff17 229deg,#ffffff0b 281deg,#ffffffa8 320deg,#fff 360deg);
+}
+#dock,#mapPanel,#badge.map-glass{--glint-width:1.4px}
+#dockSearch,#dockBrand .map-symbol{position:relative}
+#dock::after,#mapPanel::after,#badge.map-glass::after,#dockSearch::after,#dock .dock-tool::after,#dockBrand .map-symbol::after,#dockClose::after{
+  content:"";position:absolute;inset:0;pointer-events:none;border-radius:inherit;
+  padding:var(--glint-width);background:var(--glint-rim);box-shadow:none;
+  -webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);
+  -webkit-mask-composite:xor;
+  mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);
+  mask-composite:exclude;
+}
+#dock .dock-tool[data-pressed]::after,#dockClose[data-pressed]::after{--glint-width:1.6px;box-shadow:none}
+@media(forced-colors:active){#dock::after,#mapPanel::after,#badge.map-glass::after,#dockSearch::after,#dock .dock-tool::after,#dockBrand .map-symbol::after,#dockClose::after{display:none}}
 </style>
 <main><nav id="dock" class="map-glass" aria-label="Управление картой">
   <span id="dockBubble" aria-hidden="true"></span>
@@ -908,9 +925,9 @@ function cachedOfflineBasemap(){
     const x=(ready.x-cx)*scale+(width-ready.sizeX*factor)/2;
     const y=(ready.y-cy)*scale+(height-ready.sizeY*factor)/2;
     if(x<=0&&y<=0&&x+ready.sizeX*factor>=width&&y+ready.sizeY*factor>=height) {
-      ctx.drawImage(ready.canvas,x,y,ready.sizeX*factor,ready.sizeY*factor);
+      blitView(ready.canvas,x,y,ready.sizeX*factor,ready.sizeY*factor);
       const labels=labelViews.find(view=>view.x===ready.x&&view.y===ready.y&&view.scale===ready.scale);
-      if(labels) ctx.drawImage(labels.canvas,x,y,ready.sizeX*factor,ready.sizeY*factor);
+      if(labels) blitView(labels.canvas,x,y,ready.sizeX*factor,ready.sizeY*factor);
       return;
     }
   }
@@ -1396,7 +1413,7 @@ function cachedView(views,pad,style,paint){
   // HiDPI text and route strokes use the screen density, bounded by a pixel budget.
   // Reuse a sharp layer while dragging; only a newly exposed area gets a cheaper preview.
   const density=highDensityTouch.matches
-    ?Math.min(ratio,Math.sqrt(6000000/(sizeX*sizeY)),drag?.[4]?1.75:views===offlineViews?2.15:3)
+    ?Math.min(ratio,Math.sqrt(6000000/(sizeX*sizeY)),views===offlineViews?2.15:3)
     :Math.min(ratio,drag?.[4]?.85:1.35);
   const covers=view=>view.style===style&&view.scale===scale&&view.sizeX===sizeX&&view.sizeY===sizeY&&
      Math.abs(view.x-cx)*scale<=pad&&Math.abs(view.y-cy)*scale<=pad;
@@ -1414,14 +1431,31 @@ function cachedView(views,pad,style,paint){
     const context=layer.getContext('2d');
     context.setTransform(density,0,0,density,0,0);
     context.clearRect(0,0,sizeX,sizeY);
-    view={x:cx,y:cy,scale,density,sizeX,sizeY,style,canvas:layer,metadata:paint(context,pad)};
+    const x=cx,y=cy;
+    // On a pan cache miss, put more of the new buffer ahead of the gesture.
+    // At rest the same sharp buffer is already usable: no second rebuild.
+    if(highDensityTouch.matches&&drag?.[4]&&pad&&!zoomTimer){
+      const previous=stale||views[0];
+      if(previous?.scale===scale&&previous.style===style){
+        const dx=x-previous.x,dy=y-previous.y,d=Math.hypot(dx,dy);
+        const lead=d?pad*.49/(scale*d):0;
+        cx=x+lead*dx;cy=y+lead*dy;
+      }
+    }
+    try {view={x:cx,y:cy,scale,density,sizeX,sizeY,style,canvas:layer,metadata:paint(context,pad)};}
+    finally {cx=x;cy=y;}
   }
   views.unshift(view);
   return view;
 }
+function blitView(layer,x,y,w,h){
+  const l=Math.max(0,x),t=Math.max(0,y),r=Math.min(width,x+w),b=Math.min(height,y+h);
+  if(r<=l||b<=t)return;
+  const sx=layer.width/w,sy=layer.height/h;
+  ctx.drawImage(layer,(l-x)*sx,(t-y)*sy,(r-l)*sx,(b-t)*sy,l,t,r-l,b-t);
+}
 function composite(view,pad){
-  ctx.drawImage(view.canvas,(view.x-cx)*scale-pad,(view.y-cy)*scale-pad,
-                width+2*pad,height+2*pad);
+  blitView(view.canvas,(view.x-cx)*scale-pad,(view.y-cy)*scale-pad,width+2*pad,height+2*pad);
 }
 
 function routePlacement(view){
@@ -1460,7 +1494,7 @@ function cachedRoutes(){
   routeShiftY=height/2-cy*scale;
   const p=routePlacement(view);
   routePreviewScale=p.factor;
-  ctx.drawImage(view.canvas,p.x,p.y,p.w,p.h);
+  blitView(view.canvas,p.x,p.y,p.w,p.h);
 }
 function dot(x,y,r,fill,stroke,context=ctx) {
   context.beginPath();context.arc(x,y,r,0,2*Math.PI);
@@ -1496,9 +1530,10 @@ function nearestOn(pts,x,y){
   for(let k=2;k<pts.length;k+=2){
     const a=pts[k-2],b=pts[k-1],u=pts[k]-a,v=pts[k+1]-b;
     const t=Math.max(0,Math.min(1,((x-a)*u+(y-b)*v)/(u*u+v*v||1)));
-    const d=Math.hypot(a+t*u-x,b+t*v-y);
-    if(d<best[2])best=[a+t*u,b+t*v,d];
+    const px=a+t*u,py=b+t*v,dx=px-x,dy=py-y,d=dx*dx+dy*dy;
+    if(d<best[2])best=[px,py,d];
   }
+  best[2]=Math.sqrt(best[2]);
   return best;
 }
 function stopPoint(stop,routes){
@@ -4246,6 +4281,74 @@ Microsoft TypeScript runtime helpers: Apache-2.0
     const slope=atWorldSize*(1-markFarSize/markWorldSize);
     return .82+(atWorldSize-.82)*smooth(t)+slope*t*t*(t-1);
   }
+  function fillTerminalGroups(context,frames,radius,tinted){
+    const groups=new Map();
+    for(const f of frames){
+      if(!groups.has(f.c))groups.set(f.c,[]);
+      groups.get(f.c).push(f);
+    }
+    const monoBox=(path,f)=>path.roundRect(f.x,f.y,f.right-f.x,f.bottom-f.y,
+      Math.min(radius,(f.right-f.x)/2,(f.bottom-f.y)/2));
+    for(const [color,boxes] of groups){
+      const path=new Path2D(),bridges=[];
+      for(let i=0;i<boxes.length;i++)for(let j=i+1;j<boxes.length;j++){
+        const a=boxes[i],b=boxes[j];
+        if(b.row!==a.row+1)continue;
+        const l=Math.max(a.x,b.x),r=Math.min(a.right,b.right);
+        if(r-l>.01)bridges.push({x:l,right:r,y:a.bottom,bottom:b.y});
+      }
+      if(!bridges.length)for(const f of boxes)monoBox(path,f);
+      else {
+        // Sweep only this tiny badge's orthogonal grid. Bridges fill the gap
+        // only where neighboring same-color rows really overlap.
+        const shapes=boxes.concat(bridges),unique=a=>[...new Set(a)].sort((a,b)=>a-b);
+        const xs=unique(shapes.flatMap(f=>[f.x,f.right])),ys=unique(shapes.flatMap(f=>[f.y,f.bottom]));
+        const nx=xs.length,ny=ys.length;
+        const has=(x,y)=>x>=0&&y>=0&&x<nx-1&&y<ny-1&&
+          shapes.some(f=>f.x<=xs[x]&&f.right>=xs[x+1]&&f.y<=ys[y]&&f.bottom>=ys[y+1]);
+        const edges=new Map();
+        const add=(from,to,d)=>{if(!edges.has(from))edges.set(from,[]);edges.get(from).push({to,d});};
+        for(let y=0;y<ny-1;y++)for(let x=0;x<nx-1;x++){
+          if(!has(x,y))continue;
+          const v=y*nx+x;
+          if(!has(x,y-1))add(v,v+1,0);
+          if(!has(x+1,y))add(v+1,v+nx+1,1);
+          if(!has(x,y+1))add(v+nx+1,v+nx,2);
+          if(!has(x-1,y))add(v+nx,v,3);
+        }
+        const turnRank=[1,0,3,2];
+        for(const [start,list] of edges)while(list.length){
+          const ring=[];let v=start,d;
+          do{
+            ring.push([xs[v%nx],ys[Math.floor(v/nx)]]);
+            const next=edges.get(v);
+            if(!next?.length)break;
+            let idx=0;
+            if(d!==undefined)for(let i=1;i<next.length;i++)
+              if(turnRank[(next[i].d-d+4)%4]<turnRank[(next[idx].d-d+4)%4])idx=i;
+            const e=next.splice(idx,1)[0];v=e.to;d=e.d;
+          }while(v!==start);
+          if(v!==start||ring.length<4)continue;
+          const corners=ring.filter(([x,y],i)=>{
+            const a=ring[(i+ring.length-1)%ring.length],b=ring[(i+1)%ring.length];
+            return !(a[0]===x&&b[0]===x||a[1]===y&&b[1]===y);
+          });
+          corners.forEach(([x,y],i)=>{
+            const a=corners[(i+corners.length-1)%corners.length],b=corners[(i+1)%corners.length];
+            const rr=Math.min(radius,Math.hypot(x-a[0],y-a[1])/2,Math.hypot(x-b[0],y-b[1])/2);
+            const before=[x+Math.sign(a[0]-x)*rr,y+Math.sign(a[1]-y)*rr];
+            const after=[x+Math.sign(b[0]-x)*rr,y+Math.sign(b[1]-y)*rr];
+            if(i)path.lineTo(...before);else path.moveTo(...before);
+            path.quadraticCurveTo(x,y,...after);
+          });
+          path.closePath();
+        }
+      }
+      context.fillStyle=tinted(color);
+      context.fill(path);
+    }
+  }
+
   function terminalBadges(context,list,G,pad,lanes,measureOnly=false){
     if(!el('showTerminalBadges').checked)return [];
     // Match the direction arrows' scale curve. Fade out before labels become illegible.
@@ -4542,10 +4645,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
           while(i<row.length&&row[i].c===c)a+=row[i++].w+gap;
           if(c&&!mono){
             const right=a-gap,y=cy-rowH/2+inset,h=rowH-2*inset;
-            const above=table==='columns'?frames.find(f=>f.c===c&&
-              Math.abs(f.x-left)<.1&&Math.abs(f.right-right)<.1&&Math.abs(f.bottom+2*inset-y)<.1):null;
-            if(above)above.bottom=y+h;
-            else frames.push({c,x:left,right,y,bottom:y+h});
+            frames.push({c,x:left,right,y,bottom:y+h,row:j});
           }
           let pos=left;
           for(const token of row.slice(start,i)){
@@ -4554,11 +4654,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
           }
         }
        });
-       for(const f of frames){
-         context.fillStyle=tint(f.c,[250,251,253],.145);
-         const mw=f.right-f.x,mh=f.bottom-f.y;
-         context.beginPath();context.roundRect(f.x,f.y,mw,mh,Math.min(chipRadius,mh/2));context.fill();
-       }
+       fillTerminalGroups(context,frames,chipRadius,c=>tint(c,[250,251,253],.145));
        for(const {token,tx,cy,c} of glyphs){
          context.fillStyle=c?'#22293a':'#657185';
          context.fillText(token.label,tx,cy+.05*ink);
@@ -4913,6 +5009,8 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         p[(inner?'axisInset':'slide')+end]=slide;
       }
     }
+    const groupsAtNode=new Map();
+    for(const g of groups){if(!groupsAtNode.has(g.n))groupsAtNode.set(g.n,[]);groupsAtNode.get(g.n).push(g);}
     // Use the existing square shoulder at the Kunayev crossing.
     // The visible turn on the wide side does not prolong a thin neck
     // after the actual intersection.
@@ -4942,7 +5040,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       // The lane position was resolved after the initial width step.
       // Rebuild the old shoulder from the actual stroke edges, and at
       // a same-colour crossing keep that width up to the crossed ribbon.
-      const crossing=groups.some(h=>h.n===g.n&&h.theta<.035&&
+      const crossing=(groupsAtNode.get(g.n)||[]).some(h=>h.theta<.035&&
         Math.abs(h.dA[0]*p.dA[0]+h.dA[1]*p.dA[1])<.28&&
         h.pairs.some(q=>q!==p&&!q.secondary&&q.la.id===l.id));
       if(p['hold'+end]||crossing){
@@ -5097,7 +5195,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       const inward=(o,end)=>end==='a'?o.dA:o.dB.map(v=>-v);
       const key=p['k'+p.stem],n=ends[key].node,d=inward(p,p.stem);
       const stems=[];let beyond=null;
-      for(const g of groups)if(g.n===n)for(const o of g.pairs)if(!o.secondary){
+      for(const g of groupsAtNode.get(n)||[])for(const o of g.pairs)if(!o.secondary){
         if(o.stem&&o['k'+o.stem]===key)stems.push(o);
         const end=o.ka===key?'a':o.kb===key?'b':null;
         if(end&&!o.fork&&g.theta>=.2&&g.theta<1.2)beyond={o,end,far:end==='a'?'b':'a'};
@@ -5105,7 +5203,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       for(const o of stems)o.bend=null;
       if(!beyond){
         const road=inward(p,p.stem==='a'?'b':'a'),along=v=>Math.abs(v[0]*road[0]+v[1]*road[1]);
-        for(const g of groups)if(g.n===n)for(const o of g.pairs){
+        for(const g of groupsAtNode.get(n)||[])for(const o of g.pairs){
           if(o.secondary||!o.stem||o.fork!=='T'||o['k'+o.stem]===key)continue;
           const out=inward(o,o.stem).map(v=>-v);
           if(out[0]*d[0]+out[1]*d[1]>.5&&along(out)<along(d)-.08)beyond={o,end:null,far:o.stem};
@@ -5521,8 +5619,6 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       }
       return out;
     };
-    const groupsAtNode=new Map();
-    for(const g of groups){if(!groupsAtNode.has(g.n))groupsAtNode.set(g.n,[]);groupsAtNode.get(g.n).push(g);}
     // A hidden exit does not take width away before the junction. Continue
     // the wide shoulder along the visible link, but only to the node plane.
     const holdShoulder=(p,e,side)=>{
