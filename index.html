@@ -2700,11 +2700,8 @@ Microsoft TypeScript runtime helpers: Apache-2.0
     }
     const places=[];
     for(const s of [...spots.values()].sort((a,b)=>b.routes.size-a.routes.size)){
-      // Tulebayeva (228) is a separate boarding point, not the terminal
-      // cluster towards Kunaeva across the next blocks.
-      const separate=s.routes.has('228')&&Math.hypot(s.x-76675,s.y-37281)<15;
-      let p=places.find(p=>!p.separate&&!separate&&Math.hypot(p.x-s.x,p.y-s.y)<JOIN);
-      if(!p)places.push(p={x:s.x,y:s.y,name:s.name,at:new Map(),separate});
+      let p=places.find(p=>Math.hypot(p.x-s.x,p.y-s.y)<JOIN);
+      if(!p)places.push(p={x:s.x,y:s.y,name:s.name,at:new Map()});
       for(const r of s.routes)if(!p.at.has(r))p.at.set(r,[s.x,s.y]);
     }
     const chains=new Map();
@@ -2785,7 +2782,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       return onward(r,2*a.i+end).length&&rest+beyond(r,2*a.i+end)>=500;
     })));
     // Termini of neighbouring places count as "nearby" for a shared line.
-    for(const a of anchors)a.near=anchors.filter(b=>b!==a&&!a.place.separate&&!b.place.separate&&Math.hypot(a.place.x-b.place.x,a.place.y-b.place.y)<400);
+    for(const a of anchors)a.near=anchors.filter(b=>b!==a&&Math.hypot(a.place.x-b.place.x,a.place.y-b.place.y)<400);
     return anchors;
   })();
 
@@ -2947,7 +2944,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       const STOP_REACH=joint&&js.length>1?60:20;   // metres; a stub needs more choice
       const lo=g.F[0],hi=Math.max(lo,L-g.F[1]);
       const trim=full.some(j=>j.trim);
-      const at0=(a.end===null||a.place.separate||full.some(j=>j.inline))?Math.max(lo,Math.min(hi,a.frac*L)):!trim?a.end?hi:lo:
+      const at0=(a.end===null||full.some(j=>j.inline))?Math.max(lo,Math.min(hi,a.frac*L)):!trim?a.end?hi:lo:
         shortStop(a,g,unit);
       if(full.length){
         // Neighbours that end together share one bar; only a line that runs on
@@ -3148,8 +3145,24 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         cuts.push({poly:[...far,...near.reverse()],edge:k.whole?null:near,lane:l});
       }
       out.push({cuts,gone,kind:best.stub?'stub':best.branches.length>1?'loop':'branch',x:best.end[0],y:best.end[1],i:a.i,name:a.place.name,hit:best.hit,crossed:across[best.side],other:across[-best.side],
-        sideLabel:!!preferred,count:1,routes:part.flatMap(j=>[...j.routes,...j.extra]),bars:[best.bar],
+        count:1,routes:part.flatMap(j=>[...j.routes,...j.extra]),bars:[best.bar],
         branches:best.branches.map(b=>({shape:b.shape,sides:b.sides,halo:b.halo,line:b.line,clear:b.clear,w:b.k.w,color:b.k.j.l.color,routes:b.k.j.routes}))});
+      }
+    }
+    // 228 already belongs to the Kunaeva place within JOIN. Its lane may
+    // pick another anchor inside that place, but the shared mark owns the
+    // route label, even if that other anchor is outside the viewport.
+    const shared=termPlaces.find(({place})=>place.at.has('228')&&place.at.has('42')&&place.at.has('71'))?.place;
+    if(shared&&(!selected.size||selected.has('228'))){
+      const group=out.find(t=>t.name===shared.name&&t.routes.some(r=>r==='42'||r==='71'||r==='117'));
+      if(group){
+        if(!group.routes.includes('228'))group.routes.push('228');
+        for(let i=out.length;i--;){
+          const t=out[i];
+          if(t===group||t.name!==group.name||!t.routes.includes('228'))continue;
+          t.routes=t.routes.filter(r=>r!=='228');
+          if(!t.routes.length)out.splice(i,1);
+        }
       }
     }
     return {list:out,barW,joints,kept};
@@ -4592,16 +4605,6 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         context.strokeStyle='#173d40';context.lineWidth=barW;context.stroke(path);
         linkPaths.push({path,w:barW+4,routes:t.routes,color:'#173d40',kind:'Конечная'});
         blocks.push({x:t.x,y:t.y,edge:t.i,routes:t.routes,bars:t.count,kind:t.kind,hit:t.hit,crossed:t.crossed,other:t.other,cuts:(t.cuts||[]).map(c=>c.lane),name:t.name});
-        if(t.sideLabel&&scale>=.35){
-          const label=t.routes.slice().sort(byNumber).join(' · ');
-          context.save();
-          context.font='700 11px system-ui';context.textAlign='left';context.textBaseline='middle';
-          context.lineJoin='round';context.strokeStyle='#fff';context.lineWidth=3;
-          const x=t.x+window.LG_UNIT*.6+7,y=t.y;
-          context.strokeText(label,x,y);
-          context.fillStyle='#173d40';context.fillText(label,x,y);
-          context.restore();
-        }
         if(t.i===LG.station&&scale>=.35&&t.kind==='bar'){
           context.font='bold 13px system-ui';context.textAlign='center';
           context.textBaseline='middle';context.lineWidth=4;
