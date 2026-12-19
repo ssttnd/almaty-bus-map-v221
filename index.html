@@ -3383,11 +3383,13 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       // A render can shorten the badge or glide away along the same axis,
       // but no zoom frame should reselect its side, tilt, or sideways slot.
       const exit=hint[0]*barV[0]+hint[1]*barV[1]>=0?barV:barV.map(v=>-v);
-      const sameSide=stub?[{u:exit,facing:1}]:sides;
+      const sameSide=stub?[{u:exit,facing:1},{u:barU,facing:0},{u:barU.map(x=>-x),facing:0}]:sides;
       const layout=(num,expanded)=>{
        let best=null;
        const maxVisible=Math.min(num,routes.length);
-       const counts=(!expanded||scale<.92)?Array.from({length:maxVisible+1},(_,i)=>maxVisible-i):[maxVisible];
+       // Even above the expansion threshold, compact contents are safer
+       // than dropping the whole terminal label when a nearby ribbon crowds it.
+       const counts=Array.from({length:maxVisible+1},(_,i)=>maxVisible-i);
        const wantTable=expanded&&palette.length>1;
        const plans=widths.map((w,i)=>({w,index:i,table:false}));
        if(wantTable)plans.unshift(...widths.map((w,i)=>({w,index:i,table:true})));
@@ -3463,13 +3465,15 @@ Microsoft TypeScript runtime helpers: Apache-2.0
               const parallel=Math.abs(u[0]*c+u[1]*s)>.7;
               const half=(parallel?w:h)/2,side=[-u[1],u[0]];
               const crosswise=Math.abs(c*barU[0]+s*barU[1])>.7;
-              const branchPenalty=(t.kind==='branch'||t.kind==='loop')&&crosswise?12:0;
+              const branchPenalty=(t.kind==='branch'||t.kind==='loop')&&crosswise?5:0;
               const tableTilt=table&&columns!==preferColumns?6:0;
-              const orientationCost=(stub&&!parallel?(wide?15:8):0)+Math.abs(angle)*4+branchPenalty+tableTilt;
+              const lean=Math.abs(angle),readability=lean*12+(lean>Math.PI/4+.025?23:0);
+              const orientationCost=(stub&&!parallel?(wide?15:8):0)+readability+branchPenalty+tableTilt;
               for(const clearance of gapSteps)for(const lateral of (stub?[0]:socket?[socket.lateral*ink]:[0,-7,7,-16,16])){
                 const inset=clearance*ink;
                 if(stub&&inset>24)continue;
-                const cost=index*9+(wantTable&&!table?48:0)+orientationCost+(1-facing)*(wide?24:13)+inset*.65+Math.abs(lateral)*.85;
+                if(!expanded&&count>0&&clearance>23)continue;
+                const cost=index*9+(wantTable&&!table?48:0)+orientationCost+(1-facing)*(stub?50:13)+inset*.65+Math.abs(lateral)*.85;
                 if(best&&cost>=best.cost)continue;
                 const d=half+inset,x=t.x+u[0]*d+side[0]*lateral,y=t.y+u[1]*d+side[1]*lateral;
                 const box=rect(x,y,w*Math.abs(c)+h*Math.abs(s)+3,w*Math.abs(s)+h*Math.abs(c)+3);
