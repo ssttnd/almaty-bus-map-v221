@@ -799,7 +799,7 @@ function terminalItem(t,routes){
   return Object.assign([t.x,t.y,[...t.names].join(' / '),routes,'terminal'],{terminus:t});
 }
 function terminalFade(z=scale,focused=selected.size){
-  const t=Math.max(0,Math.min(1,focused?(z-.075)/.15:(z-.145)/.19));
+  const t=Math.max(0,Math.min(1,focused?(z-.105)/.15:(z-.205)/.19));
   const alpha=t*t*(3-2*t);
   return alpha>.006?alpha:0;
 }
@@ -3278,10 +3278,10 @@ Microsoft TypeScript runtime helpers: Apache-2.0
 
   // Shields align to the terminal geometry and extend onto clear map space.
   // Busy terminal throats may use a wider shield where it fits.
-  function terminalBadges(context,list,G,pad,lanes){
+  function terminalBadges(context,list,G,pad,lanes,measureOnly=false){
     if(!el('showTerminalBadges').checked)return [];
     // Match the direction arrows' scale curve. Fade out before labels become illegible.
-    const ink=.48+.52*smooth((scale-.14)/.64);
+    const ink=(.48+.52*smooth((scale-.14)/.64))*(1+.22*smooth((scale-.85)/1.15));
     const opacity=terminalFade();
     if(!opacity)return [];
     const full=scale>=.82,cap=scale<.30?1:scale<.50?2:3;
@@ -3315,7 +3315,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       return true;
     };
     const widthOf=row=>row.reduce((n,c,i)=>n+c.w+(i?gap:0),0);
-    context.save();context.font='700 '+font+'px system-ui';
+    context.save();if(measureOnly)context.globalAlpha=0;context.font='700 '+font+'px system-ui';
     context.textAlign='center';context.textBaseline='middle';
     for(const t of list.sort((a,b)=>b.routes.length-a.routes.length||a.x-b.x||a.y-b.y)){
       if(t.x+routeShiftX< -pad-175||t.x+routeShiftX>width+pad+175||
@@ -3351,10 +3351,10 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       const local=rect(t.x,t.y,455,455),near=tracks.filter(q=>overlaps(q.box,local));
       const adjacent=list.filter(b=>b!==t&&Math.abs(t.x-b.x)<230&&Math.abs(t.y-b.y)<230);
       let best=null;
-      for(const [index,w] of widths.entries()){
+      for(const [index,rowBudget] of widths.entries()){
         let rows;
         const build=count=>{
-          const visible=new Set(priority.slice(0,count)),available=w-2*sidePad,chunks=[];
+          const visible=new Set(priority.slice(0,count)),available=rowBudget-2*sidePad,chunks=[];
           for(const c of palette){
             const cells=groups.get(c).filter(r=>visible.has(r)).map(r=>cell(r,c));
             if(!cells.length)continue;
@@ -3379,6 +3379,8 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         let count=full?routes.length:Math.min(cap,routes.length);
         build(count);
         while(!full&&rows.length>1&&count>1)build(--count);
+        // The candidate width is a wrapping budget, not an empty frame.
+        const w=2*sidePad+Math.max(...rows.map(widthOf));
         const h=rowH*rows.length+3*ink;
         for(const angle of angles){
           const c=Math.cos(angle),s=Math.sin(angle);
@@ -3434,7 +3436,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       context.restore();
       info.push({x,y,origin:[t.x,t.y],angle,box,hit,routes,ink,opacity,
         labels:rows.flat().map(c=>c.label),edge:t.edge,
-        kind:t.kind==='branch'||t.kind==='loop'?'branch':'cap',name:t.name,key:t.key,width:w,barAngle:long,capGap});
+        kind:t.kind==='branch'||t.kind==='loop'?'branch':'cap',name:t.name,key:t.key,source:t,width:w,barAngle:long,capGap});
     }
     context.restore();
     return info;
@@ -4851,9 +4853,19 @@ Microsoft TypeScript runtime helpers: Apache-2.0
     }
     const spurs=[],slim=[],gone=[];
     const oldTermini=!el('newTermini').checked;
+    const compactTermini=el('showTerminalBadges').checked&&scale<(selected.size?.29:.445);
+    const badgeMark=(t,key)=>({x:t.x,y:t.y,routes:t.routes,
+      bar:t.bars[0]&&[t.bars[0][0],t.bars.at(-1)[1]],key,edge:t.i,kind:t.kind,
+      name:t.i===LG.station?'Алматы-2':t.name,reference:t.kind==='stub'?t.branches[0]?.line[0]:null,traces:t.branches,term:t});
     context.save();context.globalAlpha*=termAlpha;
     if(!oldTermini&&termAlpha){
-      const {list,barW,joints,kept}=layTermini(G,visSet,terminal,unit,famW,perRoute,groups,casing,koktobe);
+      const {list:all,barW,joints,kept}=layTermini(G,visSet,terminal,unit,famW,perRoute,groups,casing,koktobe);
+      let list=all;
+      if(compactTermini){
+        const preview=terminalBadges(context,[...terminalMarks,...all.map(t=>badgeMark(t,-1))],G,pad,lanePaths,true);
+        const visible=new Set(preview.map(b=>b.source.term));
+        list=all.filter(t=>visible.has(t));
+      }
       const trace=(pts)=>{const p=new Path2D();p.moveTo(...pts[0]);for(const q of pts.slice(1))p.lineTo(...q);return p;};
       context.lineJoin='round';
       for(const j of joints){
@@ -4892,9 +4904,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         for(const [p,q] of t.bars){path.moveTo(...p);path.lineTo(...q);}
         holdCap(path,barW);
         linkPaths.push({path,w:barW+4,routes:t.routes,color:'#173d40',kind:'Конечная'});
-        const bar=t.bars[0]&&[t.bars[0][0],t.bars.at(-1)[1]];
-        terminalMarks.push({x:t.x,y:t.y,routes:t.routes,bar,key:terminalBars.length-1,edge:t.i,kind:t.kind,name:t.i===LG.station?'Алматы-2':t.name,
-          reference:t.kind==='stub'?t.branches[0]?.line[0]:null,traces:t.branches});
+        terminalMarks.push(badgeMark(t,terminalBars.length-1));
         blocks.push({x:t.x,y:t.y,edge:t.i,routes:t.routes,bars:t.count,kind:t.kind,hit:t.hit,inside:t.inside,crossed:t.crossed,other:t.other,cuts:(t.cuts||[]).map(c=>c.lane),name:t.name});
         if(t.i===LG.station&&scale>=.35&&t.kind==='bar'&&!el('showTerminalBadges').checked){
           context.font='bold 13px system-ui';context.textAlign='center';
@@ -4997,8 +5007,9 @@ Microsoft TypeScript runtime helpers: Apache-2.0
     drawnRibbons=perRoute?[]:lanePaths.concat(termAlpha>=.20?linkPaths:linkPaths.filter(p=>p.kind!=='Конечная')).map(p=>({path:p.path,width:p.w,routes:p.routes,color:p.color,kind:p.kind,key:p.key,trace:p.trace}));
     drawnPaths=perRoute?[...routePaths]:[];
     const badges=terminalBadges(context,terminalMarks,G,pad,lanePaths);
+    const covered=new Set(badges.map(b=>b.key));
     context.save();context.globalAlpha*=termAlpha;
-    terminalBars.forEach(([path,w])=>drawCap(path,w));
+    terminalBars.forEach(([path,w],i)=>{if(!compactTermini||covered.has(i))drawCap(path,w);});
     context.restore();
     window.LG_TERMS.badges=badges;
     for(const b of badges)if(b.opacity>=.20)
