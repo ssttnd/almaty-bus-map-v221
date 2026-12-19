@@ -88,7 +88,7 @@ input[type=range]{vertical-align:middle}
 <div id="results"></div>
 <section id="details"></section>
 <div id="routeList" aria-label="Маршруты"></div>
-<details id="settings"><summary>Слои и оформление</summary><fieldset><input id="showAxes" type="checkbox" autocomplete="off" hidden><input id="axesRamps" type="checkbox" autocomplete="off" hidden><label><input id="lanes" type="checkbox" autocomplete="off"> Отдельные полосы маршрутов</label><label>Промежутки (проба)<select id="gapMode" autocomplete="off"><option value="plain" selected>обычные</option><option value="some">одинаковые где можно</option><option value="all">одинаковые везде</option></select></label><input id="allTurns" type="checkbox" autocomplete="off" checked hidden><label><input id="showArrows" type="checkbox" autocomplete="off" checked> Стрелки направления</label><input id="newTermini" type="checkbox" autocomplete="off" checked hidden><label><input id="showStops" type="checkbox" autocomplete="off" checked> Показать остановки</label><label><input id="showBasemap" type="checkbox" autocomplete="off" checked> Подложка</label><label id="offlineToggle" hidden><input id="forceOffline" type="checkbox" autocomplete="off"> Автономная подложка вместо OSM</label><label>Приглушить подложку<input id="veil" type="range" min="0" max="0.85" step="0.05" value="0.45"></label></fieldset></details>
+<details id="settings"><summary>Слои и оформление</summary><fieldset><input id="showAxes" type="checkbox" autocomplete="off" hidden><input id="axesRamps" type="checkbox" autocomplete="off" hidden><label><input id="lanes" type="checkbox" autocomplete="off"> Отдельные полосы маршрутов</label><label>Промежутки (проба)<select id="gapMode" autocomplete="off"><option value="plain">обычные</option><option value="some" selected>одинаковые где можно</option><option value="all">одинаковые везде</option></select></label><input id="allTurns" type="checkbox" autocomplete="off" checked hidden><label><input id="showArrows" type="checkbox" autocomplete="off" checked> Стрелки направления</label><input id="newTermini" type="checkbox" autocomplete="off" checked hidden><label><input id="showStops" type="checkbox" autocomplete="off" checked> Показать остановки</label><label><input id="showBasemap" type="checkbox" autocomplete="off" checked> Подложка</label><label id="offlineToggle" hidden><input id="forceOffline" type="checkbox" autocomplete="off"> Автономная подложка вместо OSM</label><label>Приглушить подложку<input id="veil" type="range" min="0" max="0.85" step="0.05" value="0.45"></label></fieldset></details>
 <div id="ribbonLegend"><span>Маршрутов в ленте на участке</span><ul id="ribbonWidths"></ul></div>
 <p class="note">Т — троллейбус<br>Shift + клик оставит один маршрут</p></aside><div id="stage"><button id="collapse" aria-label="Свернуть панель" title="Свернуть панель">◀</button><label id="terminusToggle"><input id="showTermini" type="checkbox" autocomplete="off"><span aria-hidden="true">◆</span> Конечные</label><canvas id="map" aria-label="Интерактивная карта маршрутов Алматы"></canvas>
 <div id="zoom"><button id="home" title="Центр Алматы" aria-label="Центр Алматы">⌂</button><button id="plus" aria-label="Приблизить">+</button><button id="minus" aria-label="Отдалить">−</button></div>
@@ -721,12 +721,8 @@ function composite(view,pad){
                 width+2*pad,height+2*pad);
 }
 function cachedRoutes(){
-  if(zoomTimer) {
-    paintRoutes(ctx,0);
-    markers=paintStops(ctx,0);
-    return;
-  }
-  const pad=dragPadding();
+  // Terminal cut-outs must erase route ink only, including during wheel zoom.
+  const pad=zoomTimer?0:dragPadding();
   const style=window.LG_LEVEL+"|"+el('gapMode').value+"|"+el('allTurns').checked+"|"+el('lanes').checked+'|'+el('showStops').checked+'|'+el('showArrows').checked+'|'+[...selected].join(',');
   const view=cachedView(routeViews,pad,style,(context,margin)=>{
     context.lineCap='round';context.lineJoin='round';
@@ -2860,18 +2856,20 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       for(const l of g.lanes){
         const routes=l.routes.filter(r=>a.routes.has(r));
         // Through-running terminals keep their line and get an in-line bar.
-        const inline=routes.filter(r=>(LG.throughTermini||[]).some(([n,rs])=>{
+        const terminalFor=r=>(LG.throughTermini||[]).find(([n,rs])=>{
           const p=a.place.at.get(r),q=LG.nodes[n];
           return rs.includes(r)&&p&&Math.hypot(p[0]-q[0],p[1]-q[1])<65;
-        }));
+        });
+        const inline=routes.filter(r=>{const t=terminalFor(r);return t&&!t[2];});
         const end=routes.filter(r=>!inline.includes(r));
         if(inline.length)jobs.push({a,g,l,routes:inline,extra:[],inline:true});
-        if(end.length)jobs.push({a,g,l,routes:end,extra:[]});
+        if(end.length)jobs.push({a,g,l,routes:end,extra:[],side:end.map(r=>terminalFor(r)?.[2]).find(Boolean)});
       }
     }
     const done=new Set(),joints=[];
     for(const j of jobs){
       if(j.inline){j.full=true;continue;}
+      if(j.side){j.full=false;continue;}
       const rest=j.l.routes.filter(r=>!j.routes.includes(r));
       j.full=!rest.length;
       if(j.full){
@@ -2949,38 +2947,12 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       const at0=(a.end===null||full.some(j=>j.inline))?Math.max(lo,Math.min(hi,a.frac*L)):!trim?a.end?hi:lo:
         shortStop(a,g,unit);
       if(full.length){
-        // A shared side marker does not fork or narrow either route.
-        const side=(LG.throughTermini||[]).find(([n,rs,side])=>side&&full.every(j=>j.inline&&
-          j.routes.every(r=>{const p=a.place.at.get(r),q=LG.nodes[n];
-            return rs.includes(r)&&p&&Math.hypot(p[0]-q[0],p[1]-q[1])<65;})))?.[2];
-        if(side==='east'){
-          const sign=at(g.sp,g.cum,at0).n[0]>=0?1:-1;
-          const edge=Math.max(...g.lanes.map(l=>sign*off(l)+l.w/2));
-          const center=edge+Math.max(12,unit*1.55),w=Math.max(8,unit*.95);
-          const [x,y]=P(at0,sign*center);
-          out.push({kind:'side',x,y,i:a.i,name:a.place.name,count:1,branches:[],
-            routes:full.flatMap(j=>[...j.routes,...j.extra]),
-            bars:[[P(at0,sign*(center-w/2)),P(at0,sign*(center+w/2))]]});
-        } else {
-        // Neighbours that end together share one bar; only a line that runs on
-        // between them parts it. A line that merely turns round here and goes
-        // back has no mark of its own and is closed by the same bar.
-        const ended=l=>full.some(j=>j.l===l)||a.end!==null&&
-          !ends[2*a.i+a.end].links.some(x=>l.routes.some(r=>x.routes.has(r)));
-        const runs=[],order=g.lanes.slice().sort((p,q)=>off(p)-off(q));let open=false;
-        for(const l of order){
-          if(!ended(l)){open=false;continue;}
-          const s=[off(l)-l.w/2,off(l)+l.w/2];
-          if(open)runs.at(-1)[1]=s[1];else runs.push(s);
-          open=true;
-        }
         const spans=full.map(j=>[off(j.l)-j.l.w/2,off(j.l)+j.l.w/2]).sort((p,q)=>p[0]-q[0]);
         for(let k=runs.length;k--;)if(!spans.some(q=>q[0]>=runs[k][0]-.01&&q[1]<=runs[k][1]+.01))runs.splice(k,1);
         const mid=(spans[0][0]+spans.at(-1)[1])/2,[x,y]=P(at0,mid);
         out.push({kind:'bar',x,y,i:a.i,name:a.place.name,count:runs.length,branches:[],
           routes:full.flatMap(j=>[...j.routes,...j.extra]),
           bars:runs.map(([p,q])=>[P(at0,p-pad),P(at0,q+pad)])});
-        }
       }
       if(part.length){
       const stub=part.length>1,B=blockOf(a,part,G),{P,lo,hi}=B,spot=B.from(a.frac*L);
@@ -3006,7 +2978,8 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         }
         return max>min?[Math.max(0,l.w/2-max),Math.max(0,min+l.w/2)]:[k.loss,0];
       };
-      for(const side of [1,-1])for(const head of a.end===null?[a.head,-a.head]:[a.head]){
+      const preferred=part.some(j=>j.side==='east')?(B.normal(spot)[0]>=0?1:-1):0;
+      for(const side of preferred?[preferred]:[1,-1])for(const head of a.end===null?[a.head,-a.head]:[a.head]){
         const k0=2*a.i+(head>0?1:0);
         const shape=at=>{
           const its=part.map(j=>{
@@ -3160,7 +3133,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         cuts.push({poly:[...far,...near.reverse()],edge:k.whole?null:near,lane:l});
       }
       out.push({cuts,gone,kind:best.stub?'stub':best.branches.length>1?'loop':'branch',x:best.end[0],y:best.end[1],i:a.i,name:a.place.name,hit:best.hit,crossed:across[best.side],other:across[-best.side],
-        count:1,routes:part.flatMap(j=>[...j.routes,...j.extra]),bars:[best.bar],
+        sideLabel:!!preferred,count:1,routes:part.flatMap(j=>[...j.routes,...j.extra]),bars:[best.bar],
         branches:best.branches.map(b=>({shape:b.shape,sides:b.sides,halo:b.halo,line:b.line,clear:b.clear,w:b.k.w,color:b.k.j.l.color,routes:b.k.j.routes}))});
       }
     }
@@ -4604,6 +4577,16 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         context.strokeStyle='#173d40';context.lineWidth=barW;context.stroke(path);
         linkPaths.push({path,w:barW+4,routes:t.routes,color:'#173d40',kind:'Конечная'});
         blocks.push({x:t.x,y:t.y,edge:t.i,routes:t.routes,bars:t.count,kind:t.kind,hit:t.hit,crossed:t.crossed,other:t.other,cuts:(t.cuts||[]).map(c=>c.lane),name:t.name});
+        if(t.sideLabel&&scale>=.35){
+          const label=t.routes.slice().sort(byNumber).join(' · ');
+          context.save();
+          context.font='700 11px system-ui';context.textAlign='left';context.textBaseline='middle';
+          context.lineJoin='round';context.strokeStyle='#fff';context.lineWidth=3;
+          const x=t.x+window.LG_UNIT*.6+7,y=t.y;
+          context.strokeText(label,x,y);
+          context.fillStyle='#173d40';context.fillText(label,x,y);
+          context.restore();
+        }
         if(t.i===LG.station&&scale>=.35&&t.kind==='bar'){
           context.font='bold 13px system-ui';context.textAlign='center';
           context.textBaseline='middle';context.lineWidth=4;
@@ -4707,7 +4690,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
     // inferred from the direction in which a graph edge was stored.
     if(el('showArrows').checked&&routeArrows.edgeCount===E.length&&scale>=(selected.size?.055:.14)){
       // Keep the newer street-by-street placement and spacing, independent of the glyph.
-      const rise=unit*(1.05+.25*smooth((scale-.8)/1.7)),streets=[],apart=selected.size?380:560;
+      const rise=unit*(1.05+.25*smooth((scale-.8)/1.7)),streets=[],interval=selected.size?92:132;
       for(const [i,g] of G){
         const row=routeArrows.byEdge[i];
         if(!row||!visSet.has(i)||terminal?.streets.has(i))continue;
@@ -4720,8 +4703,24 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         if(!marks.length)continue;
         const L=g.cum.at(-1),reach=rise+2,lo=g.F[0]+reach,hi=L-g.F[1]-reach;
         if(hi-lo<6)continue;
-        const n=Math.max(1,Math.round((hi-lo)/apart));
-        for(let k=0;k<n;k++)streets.push({i,g,marks,lo,hi,s:lo+(hi-lo)*(k+.5)/n,len:hi-lo,first:k===n>>1});
+        // A zoom level can reveal subdivisions, never move older anchors.
+        // Anchor fractions refer to the world-space street, not trim lengths.
+        const world=g.e.pts,wm=g.e.arrowCum??=cumOf(world),length=wm.at(-1);
+        for(let n=1;n<=32&&(n===1||length*scale/n>=interval);n*=2)
+          for(let k=0;k<n;k++){
+            const f=(k+.5)/n,{p:q}=at(world,wm,f*length);
+            const x=q[0]*scale,y=q[1]*scale;
+            if(x+routeShiftX< -pad-60||x+routeShiftX>width+pad+60||
+               y+routeShiftY< -pad-60||y+routeShiftY>height+pad+60)continue;
+            let best=Infinity,s=0;
+            for(let j=1;j<g.sp.length;j++){
+              const [ax,ay]=g.sp[j-1],[bx,by]=g.sp[j],dx=bx-ax,dy=by-ay;
+              const f=Math.max(0,Math.min(1,((x-ax)*dx+(y-ay)*dy)/(dx*dx+dy*dy||1)));
+              const d=(ax+dx*f-x)**2+(ay+dy*f-y)**2;
+              if(d<best){best=d;s=g.cum[j-1]+f*(g.cum[j]-g.cum[j-1]);}
+            }
+            if(s>=lo&&s<=hi)streets.push({i,g,marks,s,f,n,length});
+          }
       }
       const offset=(g,l,s)=>{
         const [f,t]=l.transition||[0,g.cum.at(-1)],x=Math.max(0,Math.min(1,(s-f)/((t-f)||1)));
@@ -4732,22 +4731,22 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         return x>-pad-20&&x<width+pad+20&&y>-pad-20&&y<height+pad+20&&(!selected.size||q[3].some(r=>selected.has(r)));
       }).map(q=>[q[0]*scale,q[1]*scale]);
       const taken=[],sides=sidesOfBarbs();let crowded=0;
-      for(const c of streets.sort((a,b)=>b.first-a.first||b.len-a.len||a.i-b.i||a.s-b.s)){
+      for(const c of streets.sort((a,b)=>a.n-b.n||b.length-a.length||a.i-b.i||a.f-b.f)){
         const placed=s=>c.marks.map(m=>{
           const q=Math.max(1,Math.min(c.g.cum.at(-1)-1,s)),{p,n}=at(c.g.sp,c.g.cum,q),o=offset(c.g,m.l,q);
           return {...m,x:p[0]+n[0]*o,y:p[1]+n[1]*o,angle:Math.atan2(n[0],-n[1])};
         });
-        // beside a terminus or another cascade look for a freer place
+        // A conflict can hide a badge, but cannot move it to another point.
         const free=list=>!list.some(m=>spurs.some(b=>nearestOn(b.flat(),m.x,m.y)[2]<m.l.w*1.6+6)||
           dots.some(([x,y])=>Math.hypot(m.x-x,m.y-y)<6+m.l.w/2)||
           blocks.some(b=>Math.hypot(m.x-b.x,m.y-b.y)<18));
-        const spot=[0,-.12,.12,-.25,.25].map(f=>c.s+f*Math.min(c.len,230)).filter(s=>s>=c.lo&&s<=c.hi).map(placed).find(free);
-        if(!spot)continue;
+        const spot=placed(c.s);
+        if(!free(spot))continue;
         const mid=[spot.reduce((n,m)=>n+m.x,0)/spot.length,spot.reduce((n,m)=>n+m.y,0)/spot.length];
-        const near=selected.size?48:scale<.6?110:70;
+        const near=selected.size?31:scale<.6?55:42;
         // Along one line the marks stand far apart, however many blocks it has.
         const runs=c.marks.map(m=>sides.runs.get(c.i+':'+m.l.id));
-        if(taken.some(([x,y,rs])=>Math.hypot(x-mid[0],y-mid[1])<(rs.some(r=>r&&runs.includes(r))?apart*.75:near)))continue;
+        if(taken.some(([x,y,rs])=>Math.hypot(x-mid[0],y-mid[1])<(rs.some(r=>r&&runs.includes(r))?interval*.58:near)))continue;
         if(mid[0]+routeShiftX< -pad-60||mid[0]+routeShiftX>width+pad+60||mid[1]+routeShiftY< -pad-60||mid[1]+routeShiftY>height+pad+60)continue;
         taken.push([...mid,runs]);
         for(const m of spot){
@@ -4758,7 +4757,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
             .map(q=>Math.abs(offset(c.g,q,c.s)-here)-(q.w+w)/2));
           const way=sides.get(c.i+':'+m.l.id)||(selected.size?(roomOn(1)>=roomOn(-1)?1:-1):0);
           if(!way||roomOn(way)<rise*1.15){crowded++;continue;}
-          visibleArrows.push({x:m.x,y:m.y,angle:m.angle,dir:m.dir,routes:m.routes,edge:c.i,color:m.l.color,w,side:-way*m.dir,rise});
+          visibleArrows.push({x:m.x,y:m.y,angle:m.angle,dir:m.dir,routes:m.routes,edge:c.i,anchor:c.f,color:m.l.color,w,side:-way*m.dir,rise});
           const rx=Math.max(half,Math.abs(Math.cos(m.angle))*6+Math.abs(Math.sin(m.angle))*4.5+2);
           const ry=Math.max(half,Math.abs(Math.sin(m.angle))*6+Math.abs(Math.cos(m.angle))*4.5+2);
           arrowBoxes.push([m.x-rx,m.y-ry,m.x+rx,m.y+ry]);
