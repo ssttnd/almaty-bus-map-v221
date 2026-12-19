@@ -633,6 +633,27 @@ main{--rail-x:max(14px,calc(env(safe-area-inset-left) + 8px));--rail-y:max(14px,
 }
 
 
+@media(max-width:680px){
+ main{
+   --rail-x:max(6px,calc(env(safe-area-inset-left) + 4px));
+   --rail-right:max(6px,calc(env(safe-area-inset-right) + 4px));
+   --rail-w:calc(100% - var(--rail-x) - var(--rail-right));
+   --dock-h:56px
+ }
+ #dock{
+   padding:5px;
+   grid-template-columns:30px minmax(0,1fr) 44px 44px;
+   grid-template-rows:44px;gap:4px;border-radius:28px
+ }
+ #dockBrand{grid-area:1/1;justify-content:center;padding:0}
+ #dockBrand .map-symbol{width:28px;height:28px}
+ #dockBrand .map-symbol svg{width:19px;height:19px}
+ #dockBrand b{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+ #dockSearch{grid-area:1/2;height:40px}
+ #dockRoutes{grid-area:1/3}
+ #dockLayers{grid-area:1/4}
+ #mapPanel{border-radius:22px}
+}
 </style>
 <main><nav id="dock" class="map-glass" aria-label="Управление картой">
   <span id="dockBubble" aria-hidden="true"></span>
@@ -1668,6 +1689,12 @@ document.addEventListener('pointerdown',e=>{
 });
 
 const dock=el('dock');
+const compactDock=matchMedia('(max-width:680px)');
+function syncSearchPrompt(){
+  el('search').placeholder=compactDock.matches?'Поиск':'Маршрут, остановка';
+}
+syncSearchPrompt();
+compactDock.addEventListener('change',syncSearchPrompt);
 // A rounded bevel field, not a noise filter. Sample the actual live map through it;
 // the flat interior stays undistorted and the normal bends pixels only at the rim.
 if (/\b(?:HeadlessChrome|Chrome|Chromium|Edg|OPR)\//.test(navigator.userAgent)&&CSS.supports('backdrop-filter','url("#lens")')&&window.ResizeObserver) {
