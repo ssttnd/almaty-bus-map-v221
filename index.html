@@ -3270,12 +3270,12 @@ Microsoft TypeScript runtime helpers: Apache-2.0
     return {list:out,barW,joints,kept};
   }
 
-  // Fixed-width terminal shields replace the crossbar where there is room.
-  // One row is anchored to the stop; additional rows grow away from traffic.
+  // Shields align to the terminal geometry and extend onto clear map space.
+  // Busy terminal throats may use a wider shield where it fits.
   function terminalBadges(context,list,G,pad,lanes){
     if(!el('showTerminalBadges').checked||scale<(selected.size?.12:.20))return [];
     const full=scale>=.82,cap=scale<.30?1:scale<.50?2:3;
-    const font=full?10:9.5,rowH=full?14:13,w=66,sidePad=2.5,gap=1.6;
+    const font=full?10:9.5,rowH=full?14:13,sidePad=2.5,gap=1.6;
     const position=[0,1,2,3,4,5,6].map(i=>data.palette['f'+i]);
     const color=r=>colors[r]||'#54716b';
     const tint=(c,b,f)=>'rgb('+[1,3,5].map((i,k)=>Math.round(f*parseInt(c.slice(i,i+2),16)+(1-f)*b[k])).join(',')+')';
@@ -3283,7 +3283,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
     const upright=a=>a>Math.PI/2?a-Math.PI:a< -Math.PI/2?a+Math.PI:a;
     const overlaps=(a,b)=>a[0]<b[2]&&a[2]>b[0]&&a[1]<b[3]&&a[3]>b[1];
     const info=[],tracks=[];
-    for(const l of lanes){
+    for(const l of lanes.concat(list.flatMap(t=>t.traces||[]))){
       for(let i=1;i<l.line.length;i++){
         const a=l.line[i-1],b=l.line[i],r=l.w/2+.6;
         tracks.push({l,a,b,r,box:[Math.min(a[0],b[0])-r,Math.min(a[1],b[1])-r,Math.max(a[0],b[0])+r,Math.max(a[1],b[1])+r]});
@@ -3291,7 +3291,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
     }
     const hits=(q,{a,b,r,box},layout)=>{
       if(!overlaps(q,box))return false;
-      const {x,y,c,s,h}=layout;
+      const {x,y,c,s,w,h}=layout;
       const local=p=>[(p[0]-x)*c+(p[1]-y)*s,-(p[0]-x)*s+(p[1]-y)*c];
       a=local(a);b=local(b);
       let lo=0,hi=1;
@@ -3308,7 +3308,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
     context.save();context.font='700 '+font+'px system-ui';
     context.textAlign='center';context.textBaseline='middle';
     for(const t of list.sort((a,b)=>b.routes.length-a.routes.length||a.x-b.x||a.y-b.y)){
-      if(t.x+routeShiftX< -pad-w||t.x+routeShiftX>width+pad+w||
+      if(t.x+routeShiftX< -pad-175||t.x+routeShiftX>width+pad+175||
          t.y+routeShiftY< -pad-70||t.y+routeShiftY>height+pad+70)continue;
       const routes=[...new Set(t.routes)].filter(r=>!selected.size||selected.has(r)).sort(byNumber);
       if(!routes.length)continue;
@@ -3318,37 +3318,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       const priority=[];
       for(let i=0;i<routes.length;i++)for(const c of palette)if(groups.get(c)[i])priority.push(groups.get(c)[i]);
       const cell=(label,c)=>({label,c,w:context.measureText(label).width+2});
-      let visible,rows;
-      const build=count=>{
-        visible=new Set(priority.slice(0,count));
-        const available=w-2*sidePad,chunks=[];
-        for(const c of palette){
-          const cells=groups.get(c).filter(r=>visible.has(r)).map(r=>cell(r,c));
-          if(!cells.length)continue;
-          let parts=[[]];
-          for(const a of cells){
-            if(parts.at(-1).length&&widthOf(parts.at(-1))+gap+a.w>available)parts.push([]);
-            parts.at(-1).push(a);
-          }
-          // Prefer two balanced rows to a 3+1 split where possible.
-          if(parts.length===2&&parts[0].length>parts[1].length+1&&
-             widthOf([parts[0].at(-1),...parts[1]])<=available)parts[1].unshift(parts[0].pop());
-          chunks.push(...parts);
-        }
-        if(routes.length>count)chunks.push([cell('+'+(routes.length-count))]);
-        rows=[[]];
-        const pack=routes.length>=8?chunks.flat().map(c=>[c]):chunks;
-        for(const chunk of pack){
-          const row=rows.at(-1);
-          if(row.length&&widthOf(row)+gap+widthOf(chunk)>available)rows.push([]);
-          rows.at(-1).push(...chunk);
-        }
-      };
-      let count=full?routes.length:Math.min(cap,routes.length);
-      build(count);
-      while(!full&&rows.length>1&&count>1)build(--count);
-      const h=rowH*rows.length+3;
-      const g=t.edge!==undefined?G.get(t.edge):null;
+      const g=t.edge!==undefined?G.get(t.edge):null,stub=t.kind==='stub';
       let ref=t.reference;
       if(g){
         if(t.kind==='branch'||t.kind==='loop')ref=nearestOn(g.sp.flat(),t.x,t.y);
@@ -3357,26 +3327,75 @@ Microsoft TypeScript runtime helpers: Apache-2.0
           ref=Math.hypot(a[0]-t.x,a[1]-t.y)<Math.hypot(b[0]-t.x,b[1]-t.y)?g.sp[1]:g.sp.at(-2);
         }
       }
-      const long=t.bar?Math.atan2(t.bar[1][1]-t.bar[0][1],t.bar[1][0]-t.bar[0][0]):0;
-      const angles=rows.length>2?[0]:[upright(long),upright(long-Math.PI/2)];
-      const shift=(h-rowH)/2;
+      if(!t.bar)continue;
+      const long=Math.atan2(t.bar[1][1]-t.bar[0][1],t.bar[1][0]-t.bar[0][0]);
+      const angles=t.kind==='bar'?[upright(long),upright(long-Math.PI/2)]:[upright(long-Math.PI/2)];
+      const barU=[Math.cos(long),Math.sin(long)],barV=[-barU[1],barU[0]];
+      const hint=ref?[t.x-ref[0],t.y-ref[1]]:barV;
+      const len=Math.hypot(...hint)||1;
+      const sides=[barV,barV.map(a=>-a),barU,barU.map(a=>-a)]
+        .map(u=>({u,facing:(hint[0]*u[0]+hint[1]*u[1])/len})).sort((a,b)=>b.facing-a.facing);
+      const wide=stub&&scale>=.68&&routes.length>=4;
+      const widths=wide?(routes.length>=8?[172,144,114,88,66]:[118,96,78,66]):[66];
+      const local=rect(t.x,t.y,455,455),near=tracks.filter(q=>overlaps(q.box,local));
+      const adjacent=list.filter(b=>b!==t&&Math.abs(t.x-b.x)<230&&Math.abs(t.y-b.y)<230);
       let best=null;
-      for(const angle of angles){
-        const c=Math.cos(angle),s=Math.sin(angle),prefer=ref&&(ref[1]-t.y)*c-(ref[0]-t.x)*s>0?-1:1;
-        for(const sy of (shift?[prefer,-prefer]:[prefer]))for(const dx of [0,-10,10,-21,21,-29,29]){
-          const x=t.x+c*dx-s*sy*shift,y=t.y+s*dx+c*sy*shift;
-          const box=rect(x,y,w*Math.abs(c)+h*Math.abs(s)+3,w*Math.abs(s)+h*Math.abs(c)+3);
-          if(info.some(m=>overlaps(m.box,box)))continue;
-          // A mark may sit on its own line; it should not obscure its neighbours.
-          const traffic=tracks.reduce((n,q)=>n+(!q.l.routes.some(r=>routes.includes(r))&&hits(box,q,{x,y,c,s,h})?1:0),0);
-          const cost=traffic*45+Math.abs(dx)+(sy===prefer?0:5)+Math.abs(angle)*11;
-          if(!best||cost<best.cost)best={x,y,box,angle,cost};
+      for(const [index,w] of widths.entries()){
+        let rows;
+        const build=count=>{
+          const visible=new Set(priority.slice(0,count)),available=w-2*sidePad,chunks=[];
+          for(const c of palette){
+            const cells=groups.get(c).filter(r=>visible.has(r)).map(r=>cell(r,c));
+            if(!cells.length)continue;
+            let parts=[[]];
+            for(const a of cells){
+              if(parts.at(-1).length&&widthOf(parts.at(-1))+gap+a.w>available)parts.push([]);
+              parts.at(-1).push(a);
+            }
+            if(parts.length===2&&parts[0].length>parts[1].length+1&&
+               widthOf([parts[0].at(-1),...parts[1]])<=available)parts[1].unshift(parts[0].pop());
+            chunks.push(...parts);
+          }
+          if(routes.length>count)chunks.push([cell('+'+(routes.length-count))]);
+          rows=[[]];
+          const pack=routes.length>=8&&!wide?chunks.flat().map(c=>[c]):chunks;
+          for(const chunk of pack){
+            const row=rows.at(-1);
+            if(row.length&&widthOf(row)+gap+widthOf(chunk)>available)rows.push([]);
+            rows.at(-1).push(...chunk);
+          }
+        };
+        let count=full?routes.length:Math.min(cap,routes.length);
+        build(count);
+        while(!full&&rows.length>1&&count>1)build(--count);
+        const h=rowH*rows.length+3;
+        for(const angle of angles){
+          const c=Math.cos(angle),s=Math.sin(angle);
+          for(const {u,facing} of sides){
+            const parallel=Math.abs(u[0]*c+u[1]*s)>.7,half=(parallel?w:h)/2;
+            const side=[-u[1],u[0]];
+            const orientationCost=wide?(parallel?0:22):Math.abs(angle)*5;
+            for(const inset of [3,6,10,16,24,36,52])for(const lateral of [0,-7,7,-16,16]){
+              const cost=index*9+orientationCost+(1-facing)*(wide?24:13)+inset*.65+Math.abs(lateral)*.85;
+              if(best&&cost>=best.cost)continue;
+              const d=half+inset,x=t.x+u[0]*d+side[0]*lateral,y=t.y+u[1]*d+side[1]*lateral;
+              const box=rect(x,y,w*Math.abs(c)+h*Math.abs(s)+3,w*Math.abs(s)+h*Math.abs(c)+3);
+              if(info.some(m=>overlaps(m.box,box))||adjacent.some(b=>overlaps(box,rect(b.x,b.y,7,7))))continue;
+              if(near.some(q=>hits(box,q,{x,y,c,s,w,h})))continue;
+              best={x,y,box,angle,cost,w,h,rows,capGap:inset,axis:[...u],lateral};
+            }
+          }
         }
       }
       if(!best)continue;
-      const {x,y,box,angle}=best,shape=new Path2D();
+      const {x,y,box,angle,w,h,rows,capGap,axis,lateral}=best,shape=new Path2D();
       shape.roundRect(-w/2,-h/2,w,h,Math.min(7,h/2));
       const hit=new Path2D();hit.addPath(shape,new DOMMatrix().translate(x,y).rotate(angle*180/Math.PI));
+      if(capGap>6&&capGap<=24&&Math.abs(lateral)<.1){
+        context.beginPath();context.moveTo(t.x+axis[0]*2,t.y+axis[1]*2);
+        context.lineTo(t.x+axis[0]*(capGap-.6),t.y+axis[1]*(capGap-.6));
+        context.strokeStyle='#83948e';context.lineWidth=.75;context.stroke();
+      }
       context.save();context.translate(x,y);context.rotate(angle);
       context.fillStyle='#fff';context.fill(shape);
       const mono=groups.size===1;
@@ -3402,7 +3421,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       context.restore();
       info.push({x,y,origin:[t.x,t.y],angle,box,hit,routes,
         labels:rows.flat().map(c=>c.label),edge:t.edge,
-        kind:t.kind==='branch'||t.kind==='loop'?'branch':'cap',name:t.name,key:t.key,width:w});
+        kind:t.kind==='branch'||t.kind==='loop'?'branch':'cap',name:t.name,key:t.key,width:w,barAngle:long,capGap});
     }
     context.restore();
     return info;
@@ -4861,7 +4880,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         linkPaths.push({path,w:barW+4,routes:t.routes,color:'#173d40',kind:'Конечная'});
         const bar=t.bars[0]&&[t.bars[0][0],t.bars.at(-1)[1]];
         terminalMarks.push({x:t.x,y:t.y,routes:t.routes,bar,key:terminalBars.length-1,edge:t.i,kind:t.kind,name:t.i===LG.station?'Алматы-2':t.name,
-          reference:t.kind==='stub'?t.branches[0]?.line[0]:null});
+          reference:t.kind==='stub'?t.branches[0]?.line[0]:null,traces:t.branches});
         blocks.push({x:t.x,y:t.y,edge:t.i,routes:t.routes,bars:t.count,kind:t.kind,hit:t.hit,inside:t.inside,crossed:t.crossed,other:t.other,cuts:(t.cuts||[]).map(c=>c.lane),name:t.name});
         if(t.i===LG.station&&scale>=.35&&t.kind==='bar'&&!el('showTerminalBadges').checked){
           context.font='bold 13px system-ui';context.textAlign='center';
@@ -4963,8 +4982,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
     drawnRibbons=perRoute?[]:lanePaths.concat(linkPaths).map(p=>({path:p.path,width:p.w,routes:p.routes,color:p.color,kind:p.kind,key:p.key,trace:p.trace}));
     drawnPaths=perRoute?[...routePaths]:[];
     const badges=terminalBadges(context,terminalMarks,G,pad,lanePaths);
-    const covered=new Set(badges.map(b=>b.key));
-    terminalBars.forEach(([path,w],i)=>{if(!covered.has(i))drawCap(path,w);});
+    terminalBars.forEach(([path,w])=>drawCap(path,w));
     window.LG_TERMS.badges=badges;
     for(const b of badges)
       drawnRibbons.push({path:b.hit,width:0,fill:true,routes:b.routes,kind:'Конечная'});
