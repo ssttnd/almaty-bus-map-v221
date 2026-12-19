@@ -5271,14 +5271,33 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         if(taken.some(([x,y,rs])=>Math.hypot(x-mid[0],y-mid[1])<(rs.some(r=>r&&runs.includes(r))?Math.max(near,step*scale*.82):near)))continue;
         if(mid[0]+routeShiftX< -pad-60||mid[0]+routeShiftX>width+pad+60||mid[1]+routeShiftY< -pad-60||mid[1]+routeShiftY>height+pad+60)continue;
         taken.push([...mid,runs]);
+        const active=spot.filter(m=>!slim.some(c=>c.lane===m.l&&
+          c.poly.some(q=>Math.hypot(q[0]-m.x,q[1]-m.y)<m.l.w+4)));
+        const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+        // Neighbouring arrows in this cross-section form a single visual
+        // group. Distant lanes and isolated arrows keep their own size.
+        const limit=14*badgeScale,groupInk=new Map(),seen=new Set();
+        for(const m of active){
+          if(seen.has(m))continue;
+          const group=[m];seen.add(m);
+          let ink=badgeScale;
+          for(let i=0;i<group.length;i++){
+            const q=group[i];
+            let closest=Infinity;
+            for(const a of active){
+              if(a===q)continue;
+              const d=dist(a,q);
+              closest=Math.min(closest,d);
+              if(d<=limit&&!seen.has(a)){seen.add(a);group.push(a);}
+            }
+            ink=Math.min(ink,Math.max(.36*badgeScale,(closest-.85*badgeScale)/9));
+          }
+          for(const q of group)groupInk.set(q,ink);
+        }
         const drawnInRow=[];
-        for(const m of spot){
-          // the line is narrower here: some of its routes have just ended
-          if(slim.some(c=>c.lane===m.l&&c.poly.some(q=>Math.hypot(q[0]-m.x,q[1]-m.y)<m.l.w+4)))continue;
-          // Only real badge-to-badge overlap should shrink or hide a badge.
-          const nearBadge=Math.min(Infinity,...spot.filter(q=>q!==m).map(q=>Math.hypot(q.x-m.x,q.y-m.y)));
-          const ink=Math.max(.36*badgeScale,Math.min(badgeScale,(nearBadge-.85*badgeScale)/9));
-          if(drawnInRow.some(q=>Math.hypot(q.x-m.x,q.y-m.y)<4.5*(q.ink+ink)+.6*badgeScale)){crowded++;continue;}
+        for(const m of active){
+          const ink=groupInk.get(m);
+          if(drawnInRow.some(q=>dist(q,m)<4.5*(q.ink+ink)+.6*badgeScale)){crowded++;continue;}
           drawnInRow.push({...m,ink});
           visibleArrows.push({x:m.x,y:m.y,angle:m.angle,dir:m.dir,routes:m.routes,edge:c.i,anchor:c.f,color:m.l.color,ink});
           const rx=ink*(Math.abs(Math.cos(m.angle))*6+Math.abs(Math.sin(m.angle))*4.5)+2;
