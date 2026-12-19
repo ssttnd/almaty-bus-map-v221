@@ -757,6 +757,19 @@ main{--rail-x:max(14px,calc(env(safe-area-inset-left) + 8px));--rail-y:max(14px,
  #dockBrand .map-symbol,#dockSearch,#dock .dock-tool,#dockClose{color:CanvasText;border:1px solid CanvasText;background:Canvas}
  #dockSearch input::placeholder,#dockSearch svg,#badge.map-glass{color:CanvasText}
 }
+/* Values stay neutral; highlights are drawn independently of the map pixels. */
+#dock,#mapPanel,#badge.map-glass{--glass-ink:#414141;--glass-sub:#515151}
+#dockRoutes[aria-expanded=true],#dockLayers[aria-expanded=true],#dock .dock-tool,#dockClose,#dockBrand .map-symbol{color:#414141}
+#dock .dock-tool,#dockClose{transition:none}
+#dockSearch input::placeholder,#dockSearch svg,#badge.map-glass{color:#474747}
+#dock button[data-settling]::before,#dockClose[data-settling]::before{
+  content:"";position:absolute;inset:-2px;border-radius:inherit;pointer-events:none;
+  background:radial-gradient(ellipse at var(--drop-x,50%) var(--drop-y,50%),#fff9,transparent 70%);
+  opacity:var(--release-light,0);
+}
+@media(forced-colors:active){
+ #dockRoutes[aria-expanded=true],#dockLayers[aria-expanded=true],#dock .dock-tool,#dockClose,#dockBrand .map-symbol,#dockSearch input::placeholder,#dockSearch svg,#badge.map-glass{color:CanvasText}
+}
 </style>
 <main><nav id="dock" class="map-glass" aria-label="Управление картой">
   <span id="dockBubble" aria-hidden="true"></span>
@@ -1845,13 +1858,13 @@ if (/\b(?:HeadlessChrome|Chrome|Chromium|Edg|OPR)\//.test(navigator.userAgent)&&
         const radius=Math.min(parseFloat(getComputedStyle(target).borderTopLeftRadius)||24,w/2,h/2);
         field.width=w;field.height=h;
         const data=ctx.createImageData(w,h);
-        const hw=w/2-radius,hh=h/2-radius,bevel=Math.min(23,h*.45);
+        const hw=w/2-radius,hh=h/2-radius,bevel=Math.min(10,h*.40);
         for(let py=0,i=0;py<h;py++)for(let px=0;px<w;px++,i+=4){
           const x=px+.5-w/2,y=py+.5-h/2,qx=Math.abs(x)-hw,qy=Math.abs(y)-hh;
           const ox=Math.max(0,qx),oy=Math.max(0,qy),out=Math.hypot(ox,oy);
           const depth=radius-out-Math.min(0,Math.max(qx,qy));
-          const t=Math.max(0,1-Math.max(0,depth)/bevel);
-          const shift=.38*t*t*(.55+.45*Math.min(1,Math.max(0,depth)/5));
+          const t=Math.max(0,Math.min(1,depth/bevel));
+          const shift=.17*Math.sin(Math.PI*t**.72)**1.5;
           const nx=(out?ox/out:qx>qy?1:0)*Math.sign(x),ny=(out?oy/out:qy>=qx?1:0)*Math.sign(y);
           data.data[i]=Math.round(127.5-255*nx*shift);data.data[i+1]=Math.round(127.5-255*ny*shift);data.data[i+2]=128;data.data[i+3]=255;
         }
@@ -1887,66 +1900,96 @@ for(const glass of [dock,dockPanel]){
 }
 for(const button of document.querySelectorAll('#dock button,#dockClose')){
   const movable=button.id==='dockRoutes'||button.id==='dockLayers';
-  let press=null,animation=null,blockClickUntil=0;
-  const unit=(v)=>Math.round(v*100)/100;
+  const state={x:0,y:0,vx:0,vy:0,strain:0,vs:0,angle:0};
+  const target={x:0,y:0,strain:0};
+  let press=null,frameId=0,last=0,blockClickUntil=0;
+  const radius=4;
+  const px=n=>Math.round(n*100)/100;
   function gloss(e,p){
-    const x=(e.clientX-p.rect.left-p.tx)/p.rect.width;
-    const y=(e.clientY-p.rect.top-p.ty)/p.rect.height;
-    button.style.setProperty('--drop-x',Math.max(0,Math.min(100,Math.round(x*100)))+'%');
-    button.style.setProperty('--drop-y',Math.max(0,Math.min(100,Math.round(y*100)))+'%');
+    const x=(e.clientX-p.rect.left-target.x)/p.rect.width;
+    const y=(e.clientY-p.rect.top-target.y)/p.rect.height;
+    button.style.setProperty('--drop-x',Math.max(8,Math.min(92,Math.round(x*100)))+'%');
+    button.style.setProperty('--drop-y',Math.max(8,Math.min(92,Math.round(y*100)))+'%');
+  }
+  function reset(){
+    frameId=0;last=0;
+    Object.assign(state,{x:0,y:0,vx:0,vy:0,strain:0,vs:0});
+    button.style.removeProperty('transform');
+    button.style.removeProperty('--release-light');
+    delete button.dataset.settling;
+  }
+  function advance(t){
+    frameId=0;
+    if(motion.matches){reset();return;}
+    const dt=Math.min(.032,(t-last)/1000||1/60);
+    last=t;
+    const count=Math.max(1,Math.ceil(dt*180)),h=dt/count;
+    // Integrate a damped spring. Position, velocity and deformation continue
+    // from the actual pointer trajectory, including after release.
+    const damping=press?24:15;
+    for(let i=0;i<count;i++){
+      state.vx+=(460*(target.x-state.x)-damping*state.vx)*h;
+      state.vy+=(460*(target.y-state.y)-damping*state.vy)*h;
+      state.vs+=(360*(target.strain-state.strain)-(press?21:14)*state.vs)*h;
+      state.x+=state.vx*h;state.y+=state.vy*h;state.strain+=state.vs*h;
+      const d=Math.hypot(state.x,state.y);
+      if(d>radius){
+        const nx=state.x/d,ny=state.y/d,vn=state.vx*nx+state.vy*ny;
+        state.x=nx*radius;state.y=ny*radius;
+        if(vn>0){state.vx-=vn*nx;state.vy-=vn*ny;}
+      }
+    }
+    const force=press?.moved?Math.min(.032,Math.hypot(state.vx,state.vy)*.00065):0;
+    const stretch=Math.max(-.065,Math.min(.12,state.strain+force));
+    const angle=px(state.angle);
+    button.style.transform='translate3d('+px(state.x)+'px,'+px(state.y)+'px,0) rotate('+angle+'deg) scale('+px(1+stretch)+','+px(1-stretch*.53)+') rotate('+(-angle)+'deg)';
+    const residual=Math.abs(state.strain-target.strain)+Math.abs(state.vs)*.035+Math.hypot(state.x-target.x,state.y-target.y)*.032+Math.hypot(state.vx,state.vy)*.001;
+    if(!press)button.style.setProperty('--release-light',Math.min(.55,residual*3).toFixed(3));
+    if(residual>.003)frameId=requestAnimationFrame(advance);
+    else if(!press)reset();
+  }
+  function run(){
+    if(motion.matches)return;
+    if(!frameId){last=performance.now();frameId=requestAnimationFrame(advance);}
   }
   button.addEventListener('pointerdown',e=>{
     if(!e.isPrimary||e.button!==0||press)return;
-    animation?.cancel();
-    button.style.removeProperty('transform');
-    blockClickUntil=0;
     const rect=button.getBoundingClientRect();
-    press={id:e.pointerId,x:e.clientX,y:e.clientY,rect,tx:0,ty:0,moved:false};
+    press={id:e.pointerId,x:e.clientX,y:e.clientY,rect,moved:false};
+    blockClickUntil=0;
     button.style.transformOrigin='50% 50%';
-    gloss(e,press);
+    delete button.dataset.settling;
     button.dataset.pressed='1';
+    state.angle=90;target.x=target.y=0;target.strain=-.045;
+    gloss(e,press);
     if(movable)button.setPointerCapture(e.pointerId);
-    if(motion.matches||!button.animate)return;
-    animation=button.animate([
-      {transform:'scale(1)'},{transform:'scale(.92,1.055)',offset:.62},{transform:'scale(.96,1.025)'}
-    ],{duration:160,easing:'cubic-bezier(.18,.66,.3,1)',fill:'forwards'});
+    run();
   });
   button.addEventListener('pointermove',e=>{
     const p=press;
     if(!movable||!p||p.id!==e.pointerId)return;
     const dx=e.clientX-p.x,dy=e.clientY-p.y,d=Math.hypot(dx,dy);
-    if(d>5&&!p.moved){
-      p.moved=true;animation?.cancel();
-      button.dataset.dragging='1';
-    }
+    if(d>5&&!p.moved){p.moved=true;button.dataset.dragging='1';}
     if(!p.moved)return;
-    if(motion.matches)return;
-    // Elastic travel, limited by the viewport so the drop cannot leave the screen.
-    const scale=d?4*Math.tanh(d/15)/d:0;
-    p.tx=Math.max(5-p.rect.left,Math.min(innerWidth-5-p.rect.right,dx*scale));
-    p.ty=Math.max(4-p.rect.top,Math.min(innerHeight-4-p.rect.bottom,dy*scale));
-    const angle=Math.atan2(dy,dx)*180/Math.PI;
-    const stretch=Math.min(.105,d*.003);
-    button.style.transform='translate3d('+unit(p.tx)+'px,'+unit(p.ty)+'px,0) rotate('+unit(angle)+'deg) scale('+unit(1+stretch)+','+unit(1-stretch*.46)+') rotate('+unit(-angle)+'deg)';
+    const reach=d?radius*Math.tanh(d/14)/d:0;
+    target.x=Math.max(5-p.rect.left,Math.min(innerWidth-5-p.rect.right,dx*reach));
+    target.y=Math.max(4-p.rect.top,Math.min(innerHeight-4-p.rect.bottom,dy*reach));
+    if(d>3)state.angle=Math.atan2(dy,dx)*180/Math.PI;
+    target.strain=Math.min(.095,.023+d*.0017);
     gloss(e,p);
+    run();
   });
   function release(e){
     const p=press;
     if(!p||(e.pointerId!==undefined&&p.id!==e.pointerId))return;
     press=null;
     if(p.moved)blockClickUntil=performance.now()+550;
-    const start=getComputedStyle(button).transform;
     delete button.dataset.pressed;
     delete button.dataset.dragging;
-    animation?.cancel();
-    button.style.removeProperty('transform');
-    if(motion.matches||!button.animate)return;
-    animation=button.animate([
-      {transform:start==='none'?'scale(.96,1.025)':start},
-      {transform:'translate('+unit(-p.tx*.14)+'px,'+unit(-p.ty*.14)+'px) scale(1.035,.978)',offset:.56},
-      {transform:'translate('+unit(p.tx*.035)+'px,'+unit(p.ty*.035)+'px) scale(.988,1.01)',offset:.81},
-      {transform:'none'}
-    ],{duration:p.moved?320:300,easing:'linear'});
+    target.x=target.y=target.strain=0;
+    if(motion.matches){reset();return;}
+    button.dataset.settling='1';
+    run();
   }
   button.addEventListener('pointerup',release);
   button.addEventListener('pointercancel',release);
