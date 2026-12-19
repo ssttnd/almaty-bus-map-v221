@@ -88,7 +88,7 @@ input[type=range]{vertical-align:middle}
 <div id="results"></div>
 <section id="details"></section>
 <div id="routeList" aria-label="Маршруты"></div>
-<details id="settings"><summary>Слои и оформление</summary><fieldset><input id="showAxes" type="checkbox" autocomplete="off" hidden><input id="axesRamps" type="checkbox" autocomplete="off" hidden><label><input id="lanes" type="checkbox" autocomplete="off"> Отдельные полосы маршрутов</label><label>Промежутки (проба)<select id="gapMode" autocomplete="off"><option value="plain">обычные</option><option value="some" selected>одинаковые где можно</option><option value="all">одинаковые везде</option></select></label><input id="allTurns" type="checkbox" autocomplete="off" checked hidden><label><input id="showArrows" type="checkbox" autocomplete="off" checked> Стрелки направления</label><input id="newTermini" type="checkbox" autocomplete="off" checked hidden><label><input id="showStops" type="checkbox" autocomplete="off"> Показать остановки</label><label><input id="showTermini" type="checkbox" autocomplete="off"> Конечные</label><label><input id="showBasemap" type="checkbox" autocomplete="off" checked> Подложка</label><label id="offlineToggle" hidden><input id="forceOffline" type="checkbox" autocomplete="off"> Автономная подложка вместо OSM</label><label>Приглушить подложку<input id="veil" type="range" min="0" max="0.85" step="0.05" value="0.45"></label></fieldset></details>
+<details id="settings"><summary>Слои и оформление</summary><fieldset><input id="showAxes" type="checkbox" autocomplete="off" hidden><input id="axesRamps" type="checkbox" autocomplete="off" hidden><label><input id="lanes" type="checkbox" autocomplete="off"> Отдельные полосы маршрутов</label><label>Промежутки (проба)<select id="gapMode" autocomplete="off"><option value="plain">обычные</option><option value="some" selected>одинаковые где можно</option><option value="all">одинаковые везде</option></select></label><input id="allTurns" type="checkbox" autocomplete="off" checked hidden><label><input id="showTerminalBadges" type="checkbox" checked> Номера на конечных</label><label><input id="showArrows" type="checkbox" autocomplete="off" checked> Стрелки направления</label><input id="newTermini" type="checkbox" autocomplete="off" checked hidden><label><input id="showStops" type="checkbox" autocomplete="off"> Показать остановки</label><label><input id="showTermini" type="checkbox" autocomplete="off"> Конечные</label><label><input id="showBasemap" type="checkbox" autocomplete="off" checked> Подложка</label><label id="offlineToggle" hidden><input id="forceOffline" type="checkbox" autocomplete="off"> Автономная подложка вместо OSM</label><label>Приглушить подложку<input id="veil" type="range" min="0" max="0.85" step="0.05" value="0.45"></label></fieldset></details>
 <div id="ribbonLegend"><span>Маршрутов в ленте на участке</span><ul id="ribbonWidths"></ul></div>
 <p class="note">Т — троллейбус<br>Shift + клик оставит один маршрут</p></aside><div id="stage"><button id="collapse" aria-label="Свернуть панель" title="Свернуть панель">◀</button><canvas id="map" aria-label="Интерактивная карта маршрутов Алматы"></canvas>
 <div id="zoom"><button id="home" title="Центр Алматы" aria-label="Центр Алматы">⌂</button><button id="plus" aria-label="Приблизить">+</button><button id="minus" aria-label="Отдалить">−</button></div>
@@ -723,7 +723,7 @@ function composite(view,pad){
 function cachedRoutes(){
   // Terminal cut-outs must erase route ink only, including during wheel zoom.
   const pad=zoomTimer?0:dragPadding();
-  const style=window.LG_LEVEL+"|"+el('gapMode').value+"|"+el('allTurns').checked+"|"+el('lanes').checked+'|'+el('showStops').checked+'|'+el('showArrows').checked+'|'+[...selected].join(',');
+  const style=window.LG_LEVEL+"|"+el('gapMode').value+"|"+el('allTurns').checked+"|"+el('lanes').checked+'|'+el('showStops').checked+'|'+el('showArrows').checked+'|'+el('showTerminalBadges').checked+'|'+[...selected].join(',');
   const view=cachedView(routeViews,pad,style,(context,margin)=>{
     context.lineCap='round';context.lineJoin='round';
     paintRoutes(context,margin);
@@ -972,6 +972,7 @@ function hitRibbon(x,y){
   if(el('showAxes').checked||!drawnRibbons.length) return null;
   ctx.save();ctx.setTransform(1,0,0,1,0,0);
   const match=drawnRibbons.findLast(r=>{
+    if(r.fill)return ctx.isPointInPath(r.path,x-routeShiftX,y-routeShiftY);
     ctx.lineWidth=Math.max(r.width,4);
     return ctx.isPointInStroke(r.path,x-routeShiftX,y-routeShiftY);
   });
@@ -1051,7 +1052,7 @@ for(const box of document.querySelectorAll('input[type=checkbox][hidden]'))box.c
 el('lanes').onchange=()=>{el('ribbonLegend').hidden=!!selected.size||el('lanes').checked;render();};
 el('showAxes').onchange=()=>{el('hint').style.display='none';render();};el('axesRamps').onchange=render;
 el('allTurns').onchange=()=>{setHoverTurn(null);activeRibbon=null;details();render();};
-el('showStops').onchange=render;el('newTermini').onchange=()=>{routeViews.length=0;render();};el('showBasemap').onchange=render;el('showArrows').onchange=render;
+el('showStops').onchange=render;el('newTermini').onchange=()=>{routeViews.length=0;render();};el('showBasemap').onchange=render;el('showArrows').onchange=render;el('showTerminalBadges').onchange=render;
 el('showTermini').onchange=()=>{
   if(!el('showTermini').checked&&activeStop?.terminus)activeStop=null;
   el('hint').style.display='none';details();render();
@@ -3261,6 +3262,137 @@ Microsoft TypeScript runtime helpers: Apache-2.0
     return {list:out,barW,joints,kept};
   }
 
+  // Terminal numbers use the same white capsule / route-colour rim as arrows.
+  function terminalBadges(context,list,blocks,G,pad,lanes){
+    if(!el('showTerminalBadges').checked||scale<(selected.size?.12:.20))return [];
+    const thresholds=scale<.30?1:scale<.48?2:scale<.78?4:Infinity;
+    const font=Math.min(11,Math.max(8.5,8.2+scale*3));
+    const rowH=font+4,padX=4.5,padY=2.4;
+    const mix=(c,r=.69)=>{
+      const rgb=[1,3,5].map((k,i)=>Math.round(r*parseInt(c.slice(k,k+2),16)+(1-r)*[18,38,44][i]));
+      return 'rgb('+rgb.join(',')+')';
+    };
+    const dot=(p,u)=>p[0]*u[0]+p[1]*u[1];
+    const unitVector=(a,b)=>{
+      const x=b[0]-a[0],y=b[1]-a[1],d=Math.hypot(x,y)||1;
+      return [x/d,y/d];
+    };
+    const overlaps=(a,b)=>a[0]<b[2]&&a[2]>b[0]&&a[1]<b[3]&&a[3]>b[1];
+    // Prefer clear paper, not the opposite side of a dead-end line.
+    const strokes=[];
+    for(const l of lanes)for(let k=1;k<l.line.length;k++){
+      const a=l.line[k-1],b=l.line[k],w=l.w/2+1;
+      strokes.push({a,b,w,box:[Math.min(a[0],b[0])-w,Math.min(a[1],b[1])-w,
+        Math.max(a[0],b[0])+w,Math.max(a[1],b[1])+w]});
+    }
+    const ink=[],off=(p,u,k)=>[p[0]+u[0]*k,p[1]+u[1]*k];
+    const dots=blocks.map(b=>[b.x-4.5,b.y-4.5,b.x+4.5,b.y+4.5]);
+    const visible=p=>p[0]+routeShiftX>=-pad-82&&p[0]+routeShiftX<=width+pad+82&&
+      p[1]+routeShiftY>=-pad-82&&p[1]+routeShiftY<=height+pad+82;
+    context.save();
+    context.font='700 '+font+'px system-ui';
+    context.textAlign='center';context.textBaseline='middle';
+    for(const t of list.sort((a,b)=>b.routes.length-a.routes.length||a.x-b.x||a.y-b.y)){
+      const origin=[t.x,t.y];if(!visible(origin)||!t.bar)continue;
+      const routes=[...new Set(t.routes)].filter(r=>!selected.size||selected.has(r)).sort(byNumber);
+      if(!routes.length)continue;
+      const ribbon=r=>colors[r]||'#173d40';
+      const unique=new Set(),representative=routes.filter(r=>!unique.has(ribbon(r))&&unique.add(ribbon(r)));
+      const picks=routes.length<=thresholds?routes:[...new Set([...representative,...routes])].slice(0,thresholds).sort(byNumber);
+      const cells=picks.map(r=>({label:r,color:ribbon(r)}));
+      if(picks.length<routes.length)cells.push({label:'+'+(routes.length-picks.length)});
+      for(const c of cells)c.w=Math.max(font*1.10,context.measureText(c.label).width+7);
+      const rows=[[]],length=row=>row.reduce((n,c)=>n+c.w,0);
+      const limit=scale>=.78?Math.min(140,Math.max(92,width*.29)):105;
+      for(const c of cells){
+        if(rows.at(-1).length&&length(rows.at(-1))+c.w>limit)rows.push([]);
+        rows.at(-1).push(c);
+      }
+      const w=Math.max(...rows.map(length))+2*padX,h=rowH*rows.length+2*padY;
+      const cross=unitVector(...t.bar),along=[cross[1],-cross[0]];
+      const branched=t.kind==='branch'||t.kind==='loop';
+      const u=branched?along:cross,v=[-u[1],u[0]];
+      let angle=Math.atan2(u[1],u[0]);
+      if(angle>Math.PI/2+.001)angle-=Math.PI;
+      if(angle< -Math.PI/2-.001)angle+=Math.PI;
+      const g=t.edge!==undefined?G.get(t.edge):null;
+      let sign=1,ref=t.reference;
+      if(g?.sp?.length>1){
+        const pts=g.sp.flat(),match=nearestOn(pts,t.x,t.y);
+        if(branched&&match){ref=match.slice(0,2);}
+        if(!branched&&!ref){
+          const a=g.sp[0],b=g.sp.at(-1);
+          ref=Math.hypot(a[0]-t.x,a[1]-t.y)<Math.hypot(b[0]-t.x,b[1]-t.y)?
+            g.sp[1]:g.sp.at(-2);
+        }
+      }
+      if(ref)sign=dot([t.x-ref[0],t.y-ref[1]],v)<0?-1:1;
+      const distance=h/2+(branched?Math.hypot(t.bar[1][0]-t.bar[0][0],t.bar[1][1]-t.bar[0][1])/2:0)+5;
+      const rx=(Math.abs(u[0])*w+Math.abs(v[0])*h)/2+2,ry=(Math.abs(u[1])*w+Math.abs(v[1])*h)/2+2;
+      let pick=null,fallback=null;
+      for(const [sg,d,s] of [[sign,0,0],[sign,2,-w*.43],[sign,2,w*.43],[sign,9,0],
+                             [-sign,3,0],[sign,15,-w*.67],[sign,15,w*.67],[-sign,12,-w*.48],[-sign,12,w*.48],[sign,27,0],[sign,18,w*.86],[sign,18,-w*.86],[-sign,23,0]]){
+        const [x,y]=off(off(origin,v,sg*(distance+d)),u,s),box=[x-rx,y-ry,x+rx,y+ry];
+        if(!visible([x,y])||ink.some(q=>overlaps(box,q.box))||dots.some(q=>(q[0]!==t.x-4.5||q[1]!==t.y-4.5)&&overlaps(box,q)))continue;
+        const admit=(a,b,w0)=>{
+          const x0=dot([a[0]-x,a[1]-y],u),y0=dot([a[0]-x,a[1]-y],v);
+          const x1=dot([b[0]-x,b[1]-y],u),y1=dot([b[0]-x,b[1]-y],v);
+          let lo=0,hi=1;
+          for(const [m,d,edge] of [[x0,x1-x0,w/2+w0],[y0,y1-y0,h/2+w0]]){
+            if(Math.abs(d)<.001){if(Math.abs(m)>edge)return false;continue;}
+            const a=(-edge-m)/d,b=(edge-m)/d;
+            lo=Math.max(lo,Math.min(a,b));hi=Math.min(hi,Math.max(a,b));
+            if(lo>hi)return false;
+          }
+          return true;
+        };
+        const covered=strokes.some(q=>overlaps(box,q.box)&&admit(q.a,q.b,q.w));
+        if(covered){fallback??={x,y,box};continue;}
+        pick={x,y,box};break;
+      }
+      pick??=fallback;
+      if(!pick)continue;
+      const {x,y,box}=pick,c=Math.cos(angle),s=Math.sin(angle);
+      const hit=new Path2D();
+      hit.moveTo(x-c*w/2+s*h/2,y-s*w/2-c*h/2);
+      hit.lineTo(x+c*w/2+s*h/2,y+s*w/2-c*h/2);
+      hit.lineTo(x+c*w/2-s*h/2,y+s*w/2+c*h/2);
+      hit.lineTo(x-c*w/2-s*h/2,y-s*w/2+c*h/2);hit.closePath();
+      ink.push({x,y,origin,angle,box,hit,routes,labels:rows.flat().map(c=>c.label),
+        edge:t.edge,kind:branched?'branch':'cap',name:t.name});
+      const rim=unique.size===1?mix(ribbon(routes[0]),.89):'#547171';
+      const delta=[x-t.x,y-t.y],d=Math.hypot(...delta),leader=unitVector(origin,[x,y]);
+      const near=d-Math.min(w/(2*Math.max(.001,Math.abs(dot(leader,u)))),h/(2*Math.max(.001,Math.abs(dot(leader,v)))));
+      if(near>9&&near<58){
+        const a=off(origin,leader,4),b=off(origin,leader,near-1.3);
+        context.strokeStyle=rim;context.lineWidth=.8;context.globalAlpha=.72;
+        context.beginPath();context.moveTo(...a);context.lineTo(...b);context.stroke();
+        context.globalAlpha=1;
+      }
+      context.save();context.translate(x,y);context.rotate(angle);
+      context.beginPath();context.roundRect(-w/2,-h/2,w,h,Math.min(6,h*.34));
+      context.fillStyle='#fff';context.fill();context.lineWidth=1;context.strokeStyle=rim;context.stroke();
+      rows.forEach((row,j)=>{
+        let left=-length(row)/2;
+        const y=-h/2+padY+rowH*(j+.5);
+        for(const c of row){
+          const x=left+c.w/2;left+=c.w;
+          context.fillStyle=c.color?mix(c.color,c.color==='#f2b705'?.31:.67):'#607373';
+          context.fillText(c.label,x,y-.65);
+          if(c.color){
+            const chip=Math.min(13,c.w-6);
+            context.beginPath();context.roundRect(x-chip/2,y+font*.46,chip,1.4,.65);
+            context.fillStyle=c.color;context.fill();
+          }
+        }
+      });
+      context.restore();
+    }
+    context.restore();
+    return ink;
+  }
+
+
   window.strokeLG=function(context,pad){
     const perRoute=selected.size||el('lanes').checked;
     const tier=scale<.025?0:scale<.105?1:2;
@@ -4588,7 +4720,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
     }
     // One perpendicular stop bar for a whole terminating bundle.
     // A service ending on a continuing lane gets no artificial spur.
-    const blocks=[];
+    const blocks=[],terminalMarks=[];
     if(terminal&&G.has(terminal.westTail)&&G.has(terminal.eastTail)&&
        (visSet.has(terminal.westTail)||visSet.has(terminal.eastTail))){
       const {along:u,normal:v}=terminal,tap=terminal.tap.map(p=>p*scale);
@@ -4653,6 +4785,8 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         context.strokeStyle='#173d40';context.lineWidth=w;context.stroke(bar);
         const routes=tracks.flatMap(p=>p.routes),[x,y]=point(0,depth);
         linkPaths.push({path:bar,w:w+4,routes,color:'#173d40',kind:'Конечная'});
+        terminalMarks.push({x,y,routes,kind:'stub',
+          bar:[point(-span/2-pads,depth),point(span/2+pads,depth)],reference:tap});
         blocks.push({x,y,routes,bars:1,name:'Мкр. Горный гигант',tap,along:u,normal:v,
           corner:terminal.junction.map(p=>p*scale),circles,unit,slotPitch});
       }
@@ -4709,6 +4843,9 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         context.strokeStyle='#fff';context.lineWidth=barW+2;context.stroke(path);
         context.strokeStyle='#173d40';context.lineWidth=barW;context.stroke(path);
         linkPaths.push({path,w:barW+4,routes:t.routes,color:'#173d40',kind:'Конечная'});
+        const bar=t.bars[0]&&[t.bars[0][0],t.bars.at(-1)[1]];
+        terminalMarks.push({x:t.x,y:t.y,routes:t.routes,bar,edge:t.i,kind:t.kind,name:t.name,
+          reference:t.kind==='stub'?t.branches[0]?.line[0]:null});
         blocks.push({x:t.x,y:t.y,edge:t.i,routes:t.routes,bars:t.count,kind:t.kind,hit:t.hit,inside:t.inside,crossed:t.crossed,other:t.other,cuts:(t.cuts||[]).map(c=>c.lane),name:t.name});
         if(t.i===LG.station&&scale>=.35&&t.kind==='bar'){
           context.font='bold 13px system-ui';context.textAlign='center';
@@ -4759,6 +4896,9 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       }
       const mid=(spans[0][0]+spans.at(-1)[1])/2,X=x-dy*mid,Y=y+dx*mid;
       if(blocks.some(b=>Math.hypot(b.x-X,b.y-Y)<14))continue;
+      terminalMarks.push({x:X,y:Y,routes,edge:i,kind:'bar',reference:[X-dx,Y-dy],
+        bar:[[x-dy*spans[0][0],y+dx*spans[0][0]],
+             [x-dy*spans.at(-1)[1],y+dx*spans.at(-1)[1]]]});
       blocks.push({x:X,y:Y,routes,bars:runs.length,...(i===terminal?.spur?{name:'Мкр. Горный гигант'}:{})});
       const path=new Path2D();
       for(const [lo,hi] of runs){
@@ -4807,7 +4947,10 @@ Microsoft TypeScript runtime helpers: Apache-2.0
     }
     drawnRibbons=perRoute?[]:lanePaths.concat(linkPaths).map(p=>({path:p.path,width:p.w,routes:p.routes,color:p.color,kind:p.kind,key:p.key,trace:p.trace}));
     drawnPaths=perRoute?[...routePaths]:[];
-    const arrowBoxes=[],visibleArrows=[];
+    const badges=terminalBadges(context,terminalMarks,blocks,G,pad,lanePaths);
+    window.LG_TERMS.badges=badges;
+    for(const b of badges)drawnRibbons.push({path:b.hit,width:0,fill:true,routes:b.routes,kind:'Конечная'});
+    const terminalBoxes=badges.map(b=>b.box),arrowBoxes=terminalBoxes.slice(),visibleArrows=[];
     window.LG_ARROWS=visibleArrows;
     // The direction is measured on the ordered CityBus trace, not
     // inferred from the direction in which a graph edge was stored.
@@ -4862,7 +5005,8 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         // A conflict can hide a badge, but cannot move it to another point.
         const free=list=>!list.some(m=>spurs.some(b=>nearestOn(b.flat(),m.x,m.y)[2]<m.l.w*1.6+6)||
           dots.some(([x,y])=>Math.hypot(m.x-x,m.y-y)<6+m.l.w/2)||
-          blocks.some(b=>Math.hypot(m.x-b.x,m.y-b.y)<18));
+          blocks.some(b=>Math.hypot(m.x-b.x,m.y-b.y)<18)||
+          terminalBoxes.some(b=>m.x+7>b[0]&&m.x-7<b[2]&&m.y+7>b[1]&&m.y-7<b[3]));
         const spot=placed(c.s);
         if(!free(spot))continue;
         const mid=[spot.reduce((n,m)=>n+m.x,0)/spot.length,spot.reduce((n,m)=>n+m.y,0)/spot.length];
