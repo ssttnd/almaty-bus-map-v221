@@ -1437,10 +1437,24 @@ Microsoft TypeScript runtime helpers: Apache-2.0
     const junction=LG.nodes[westTail.nodes[0]],far=LG.nodes[westTail.nodes[1]];
     const len=Math.hypot(junction[0]-far[0],junction[1]-far[1]);
     const along=junction.map((v,i)=>(v-far[i])/len);
-    const normal=[-along[1],along[0]],back=Math.min(55,len*.54);
+    const normal=[along[1],-along[0]],back=Math.min(55,len*.54);
+    // Continue Nurlybayeva on its long approach axis rather than taking
+    // the short diagonal in the source survey. The three original
+    // intersection dots still mark the real street grid.
+    const north=[...east].map(i=>E[i]).find(e=>e!==eastTail);
+    const head=LG.nodes[right.nodes[0]],axis=ends[2*right.i].dir;
+    const cross=(a,b)=>a[0]*b[1]-a[1]*b[0];
+    const dot=(a,b)=>a[0]*b[0]+a[1]*b[1];
+    const dy=head.map((x,i)=>x-junction[i]);
+    const meet=cross(dy,axis)/cross(along,axis);
+    const bend=junction.map((x,i)=>x+meet*along[i]);
+    const mid=LG.nodes[eastTail.nodes[1]];
+    const join=head.map((x,i)=>x+axis[i]*dot(mid.map((v,j)=>v-head[j]),axis));
+    const straight=Number.isFinite(meet)&&meet>12&&meet<75&&north?
+      new Map([[north.i,[head,join]],[eastTail.i,[junction,bend,join]]]):new Map();
     const tap=junction.map((v,i)=>v-along[i]*back);
     return {center,spur:spur.i,west,westTail:westTail.i,eastTail:eastTail.i,east,right:right.i,
-      streets:new Set(streets.map(e=>e.i)),crosses,tap,along,normal,junction,back};
+      streets:new Set(streets.map(e=>e.i)),crosses,tap,along,normal,junction,back,straight};
   })();
 
   const gornyRoutes=(i,id,rs)=>{
@@ -1689,6 +1703,15 @@ Microsoft TypeScript runtime helpers: Apache-2.0
     commonSteps.push([e,id,width]);
   }
   for(const [e,id,w] of commonSteps)e.tf={...e.tf,[id]:[e.tf[id][0],w]};
+  // Rozybakiyeva: this chain of reserved family slots has only its
+  // east half occupied. Translate every colour by one whole slot, in
+  // the same direction on every block. Do not alter the road axis or
+  // squeeze the slots together at changes of lane width.
+  const rozySlots=new Map(E.filter(e=>(([150,151,200,307,309,422,423,427,493,494,579,728,1053].includes(e.corr)&&
+    e.ro.includes('77')&&e.pts.every(([x,y])=>x>71760&&x<72460&&y>36340&&y<45000))||
+    ([250,375].includes(e.corr)&&e.ro.includes('116')&&e.ro.includes('30')&&
+     e.pts.every(([x,y])=>x>72300&&x<72460&&y>44960&&y<46845))))
+    .map(e=>[e.i,e.pts.at(-1)[1]>e.pts[0][1]?-3.17:3.17]));
   const networks=new Map();
   function network(showAll){
     const key=window.LG_LEVEL+(showAll?'+':'')+(window.LG_EXTRA_TURNS===0?'-reviewed':'');
@@ -1956,6 +1979,57 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         settled.add(portId(la.edge,la));settled.add(portId(lb.edge,lb));
         break;
       }
+    }
+    // Width-step pins can leave opposite ends of an otherwise rigid
+    // run in different slots. Fit the entire run between its neighbours
+    // and the actual receiving widths before creating a lane change.
+    const flatRuns=new Set();
+    for(const seed of lanes.flat()){
+      if(!Number.isFinite(seed.w)||Math.abs(pos(seed,0)-pos(seed,1))<.10)continue;
+      const run=components.get(seed)||new Map([[seed,1]]);
+      if(flatRuns.has(run))continue;
+      const dir=run.get(seed),old0=dir*pos(seed,0),old1=dir*pos(seed,1);
+      let lo=Math.min(old0,old1),hi=Math.max(old0,old1),blocked=false;
+      const receivers=[];
+      for(const [l,flip] of run){
+        for(const m of lanes[l.edge]){
+          if(m===l||!Number.isFinite(m.w))continue;
+          const side=Math.sign(m.at-l.at),half=(m.w+l.w)/2;
+          if(!side){blocked=true;break;}
+          const gap=Math.min(.62,Math.abs(m.at-l.at)-half);
+          for(const end of [0,1]){
+            const wall=flip*(pos(m,end)-side*(half+gap));
+            if(side*flip>0)hi=Math.min(hi,wall);else lo=Math.max(lo,wall);
+          }
+        }
+        for(const end of [0,1]){
+          const port=2*l.edge+end;
+          const near=(localGroups.get(ends[port].node)||[]).flatMap(g=>g.theta<.36?
+            g.pairs.filter(q=>!q.secondary&&(q.ka===port&&q.la===l||q.kb===port&&q.lb===l))
+              .map(q=>[g.theta,q]):[]);
+          for(const [theta,p] of near){
+            const here=p.ka===port?'a':'b',there=here==='a'?'b':'a';
+            const m=p['l'+there],k=p['k'+there];
+            if(run.has(m))continue;
+            if(theta>=.025||p.junction||near.length>1||!Number.isFinite(m.w)||
+               Math.abs(pos(m,0)-pos(m,1))>.04){blocked=true;break;}
+            const center=flip*sign(port,k)*pos(m,k&1);
+            const spare=Math.max(0,Math.abs(l.w-m.w)/2-.025);
+            lo=Math.max(lo,center-spare);hi=Math.min(hi,center+spare);
+            receivers.push([p,l.w>m.w?here:there,spare]);
+          }
+        }
+      }
+      if(blocked||!receivers.length||lo>hi+1e-8)continue;
+      const target=Math.min(hi,Math.max(lo,dir*seed.at));
+      for(const [l,flip] of run){
+        const o=target*flip,k=portId(l.edge,l);
+        at.set(k,[o,o]);axisLocks.add(k);
+      }
+      for(const [p,wide,spare] of receivers){
+        p.direct=true;if(spare>.03)p.axisContinue=wide;
+      }
+      flatRuns.add(run);
     }
     const out={turns,at,stepLocks,axisLocks};
     networks.set(key,out);
@@ -2289,13 +2363,16 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         return m;
       });
       const tracks=selected.size?null:(perRoute?e.tr:e.tf);
+      const wholeOffset=perRoute?0:(rozySlots.get(i)||0);
+      const easeFromJunction=wholeOffset&&e.corr===427&&e.nodes[0]===461;
       const lanes=o.its.map(it=>{
         const slot=tracks?.[it.id];
         const w=slot&&!perRoute?(street&&it.routes.length===1?.75:slot[1])*unit:wOf(it);
-        const oo=slot?(moved?.get(i+':'+it.id)||[slot[0],slot[0]]).map(v=>v*unit):[offs[0].get(it.id),offs[1].get(it.id)];
+        const offset=easeFromJunction?0:wholeOffset;
+        const oo=slot?(moved?.get(i+':'+it.id)||[slot[0],slot[0]]).map(v=>(v+offset)*unit):[offs[0].get(it.id),offs[1].get(it.id)];
         // A track shifted to meet a junction uses that end as its
         // anchor. It should not swerve half way along an otherwise straight block.
-        const base=slot?.[0]*unit,change=oo.map(v=>Math.abs(v-base));
+        const base=(slot?.[0]+offset)*unit,change=oo.map(v=>Math.abs(v-base));
         const lock=layout?.stepLocks.get(i+':'+it.id);
         const axisLocked=!!layout?.axisLocks.has(i+':'+it.id);
         const junction=lock===1&&nodeEnds.get(e.nodes[1]).length>2?1:
@@ -2305,10 +2382,26 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         return {id:it.id,routes:it.routes,w,color:perRoute?colors[it.id]:ribbonColor(it.id),o:oo,edge:i,anchor,junction,axisLocked};
       });
       const ext=[0,1].map(end=>Math.max(...lanes.map(l=>Math.abs(l.o[end])+l.w/2)));
-      let sp=foldTight(e.pts.map(([x,y])=>[x*scale,y*scale]),Math.max(...ext)+rmin,unit);
+      let sp=foldTight((terminal?.straight.get(i)||e.pts).map(([x,y])=>[x*scale,y*scale]),Math.max(...ext)+rmin,unit);
+      if(easeFromJunction){
+        // Shift this whole street axis once, immediately beyond the
+        // fixed crossing. All ribbons keep their offsets to that axis.
+        const c=cumOf(sp),len=c.at(-1),start=Math.min(10*scale,len*.04);
+        const finish=Math.min(.86*len,start+Math.max(95*scale,Math.abs(wholeOffset*unit)*14));
+        const n=normals(sp),samples=c.map((s,j)=>({s,p:sp[j],n:n[j]}));
+        for(let j=1;j<24;j++){
+          const s=start+(finish-start)*j/24;
+          if(samples.some(p=>Math.abs(p.s-s)<.005))continue;
+          samples.push({s,...at(sp,c,s)});
+        }
+        sp=samples.sort((a,b)=>a.s-b.s).map(({s,p,n})=>{
+          const shift=unit*wholeOffset*smooth((s-start)/Math.max(.001,finish-start));
+          return [p[0]+n[0]*shift,p[1]+n[1]*shift];
+        });
+      }
       const cap=i===terminal?.westTail||i===terminal?.eastTail;
       if(i===terminal?.westTail){
-        const chain=cumOf(sp),cut=Math.min(chain.at(-1)*.86,(terminal.back+23)*scale);
+        const chain=cumOf(sp),cut=Math.min(chain.at(-1)*.91,Math.max((terminal.back+23)*scale,terminal.back*scale+6*unit));
         sp=[at(sp,chain,cut).p,...sp.filter((_,k)=>chain[k]>cut+.01)];
       }
       G.set(i,{e,sp,cum:cumOf(sp),nm:normals(sp),lanes,ext,F:[0,0],cap});
@@ -3349,7 +3442,8 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       const transform=context.getTransform();
       // Size relative to the local ribbon, so a compact triangular
       // pocket stays filled as the map zooms, but large islands remain.
-      const maxArea=Math.pow(Math.max(...layer.items.map(p=>Math.max(p.la.w,p.lb.w))),2)*4.65;
+      const ribbonW=Math.max(...layer.items.map(p=>Math.max(p.la.w,p.lb.w)));
+      const smallArea=4.65*ribbonW*ribbonW,maxArea=6.2*ribbonW*ribbonW;
       for(const polygon of union)for(const hole of polygon.slice(1)){
         const ring=hole.slice(0,-1);
         if(ring.length<3)continue;
@@ -3359,6 +3453,10 @@ Microsoft TypeScript runtime helpers: Apache-2.0
           const a=x*v-y*u;area2+=a;cx+=(x+u)*a;cy+=(y+v)*a;
         }
         const area=Math.abs(area2)/2;if(area<.015||area>maxArea)continue;
+        // The expanded limit is for compact closed triangles only;
+        // a broad island stays empty even when its tip makes its area small.
+        if(area>smallArea&&ring.some(p=>ring.some(q=>
+          Math.hypot(p[0]-q[0],p[1]-q[1])>4.8*ribbonW)))continue;
         const path=ringShape(ring);
         // Overlap the internal casing by two CSS pixels per side.
         // Clip to this joined contour so no paint can enter an open
@@ -3429,22 +3527,45 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       const {along:u,normal:v}=terminal,tap=terminal.tap.map(p=>p*scale);
       const local=([x,y],n)=>((x-tap[0])*n[0]+(y-tap[1])*n[1]);
       const point=(s,t)=>[tap[0]+s*u[0]+t*v[0],tap[1]+s*u[1]+t*v[1]];
-      const tips=(i,west)=>G.get(i).lanes.map(l=>({l,west,q:l.line[0]}))
-        .sort((a,b)=>(west?-1:1)*(local(a.q,v)-local(b.q,v)));
-      const items=[...tips(terminal.westTail,true),...tips(terminal.eastTail,false)];
-      const gap=unit*.80,span=items.reduce((n,a)=>n+a.l.w,0)+gap*(items.length-1);
-      const depth=Math.max(47*scale,7*unit),pads=Math.min(unit*.25,2);
-      let s=-span/2;
-      const tracks=items.map(({l,west,q})=>{
-        const t=local(q,v),from=local(q,u),to=s+l.w/2,dir=west?1:-1;
-        s+=l.w+gap;
-        const path=new Path2D(),corner=point(to,t),end=point(to,depth);
-        const reach=Math.max(.1,Math.min(Math.abs(to-from)*.82,(depth-t)*.78,
-          unit*(west?2.9-to/unit:2.9+to/unit)));
-        path.moveTo(q[0]-.45*dir*u[0],q[1]-.45*dir*u[1]);
-        path.arcTo(...corner,...end,reach);
-        path.lineTo(...end);
-        return {path,w:l.w,color:l.color,routes:l.routes,kind:'Конечная'};
+      const tips=(i,dir)=>G.get(i).lanes.map(l=>({l,q:l.line[0],dir}))
+        .sort((a,b)=>-dir*(local(a.q,v)-local(b.q,v)));
+      const halves=[tips(terminal.westTail,1),tips(terminal.eastTail,-1)];
+      const items=halves.flat();
+      // For concentric quarter circles, the lane spacing on the stem
+      // is exactly the spacing on the approach. Only the gap between
+      // the two independent bundles is new: the project's layout GAP.
+      const gap=unit*.34;
+      let s=0;
+      for(let i=0;i<items.length;i++){
+        const a=items[i],b=items[i-1];
+        a.t=local(a.q,v);
+        if(b)s+=a.dir===b.dir?Math.abs(a.t-b.t):(a.l.w+b.l.w)/2+gap;
+        a.s=s;
+      }
+      const lo=-items[0].l.w/2,hi=s+items.at(-1).l.w/2,mid=(lo+hi)/2,span=hi-lo;
+      for(const a of items)a.s-=mid;
+      const depth=Math.max(47*scale,10*unit),pads=Math.min(unit*.25,2);
+      const circles=[];
+      const tracks=halves.flatMap(half=>{
+        if(!half.length)return [];
+        const dir=half[0].dir,maxT=Math.max(...half.map(a=>a.t));
+        // The same centre for every lane in each turn, preserving the
+        // spacing set by the approach slot widths and offsets.
+        const r0=Math.min(2.5*unit,Math.max(.3,depth-maxT-.4));
+        const centerT=maxT+r0;
+        const centerS=half[0].s-dir*(centerT-half[0].t);
+        return half.map(({l,q,s,t})=>{
+          const r=centerT-t,c=point(centerS,centerT),from=point(centerS,t),to=point(s,centerT);
+          const path=new Path2D(),corner=point(s,t),end=point(s,depth);
+          const qAt=local(q,u),uAt=local(from,u);
+          const start=dir*(uAt-qAt)>0?q:from;
+          path.moveTo(start[0]-.45*dir*u[0],start[1]-.45*dir*u[1]);
+          path.lineTo(...from);
+          path.arcTo(...corner,...to,r);
+          path.lineTo(...end);
+          circles.push({dir,c,r,s,t,w:l.w,from,to});
+          return {path,w:l.w,color:l.color,routes:l.routes,kind:'Конечная'};
+        });
       });
       paint(tracks,casing);
       for(const p of tracks)linkPaths.push(p);
@@ -3456,7 +3577,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         const routes=tracks.flatMap(p=>p.routes),[x,y]=point(0,depth);
         linkPaths.push({path:bar,w:w+4,routes,color:'#173d40',kind:'Конечная'});
         blocks.push({x,y,routes,bars:1,name:'Мкр. Горный гигант',tap,along:u,normal:v,
-          corner:terminal.junction.map(p=>p*scale)});
+          corner:terminal.junction.map(p=>p*scale),circles,unit});
       }
       if(scale>=.5){
         const r=Math.min(2.5,unit*.23);
