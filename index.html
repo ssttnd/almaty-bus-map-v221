@@ -2740,6 +2740,15 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       p['p'+end]=[tip[0]+shift[0],tip[1]+shift[1]];
       delete p['slide'+end];
       p['axisInset'+end]=shift;
+      // The lane position was resolved after the initial width step.
+      // Rebuild the old shoulder from the actual stroke edges, and at
+      // a same-colour crossing keep that width up to the crossed ribbon.
+      const crossing=groups.some(h=>h.n===g.n&&h.theta<.035&&
+        Math.abs(h.dA[0]*p.dA[0]+h.dA[1]*p.dA[1])<.28&&
+        h.pairs.some(q=>q!==p&&!q.secondary&&q.la.id===l.id));
+      if(p['hold'+end]||crossing){
+        p['hold'+end]=true;p['axisShoulder'+end]=true;
+      }
     }
     // A slanted street runs through the junction outside this turn. Rather
     // than cut its ribbon with a corner, the turn follows it for a while:
@@ -3293,7 +3302,13 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       }
       p['holdCross'+e]=dist!==Infinity;
       if(stop<.25)return;
-      const wide=(l.w-p.w)*(p['bilateral'+e]?.5:1),outer=[],inner=[];
+      const tip=k&1?l.line.at(-1):l.line[0];
+      const dAcross=((q[1]-tip[1])*d[0]-(q[0]-tip[0])*d[1])*side;
+      const full=l.w-p.w;
+      const wide=p['axisShoulder'+e]?Math.min(full,Math.max(0,full*.5+dAcross)):
+        full*(p['bilateral'+e]?.5:1);
+      if(wide<.025)return;
+      const outer=[],inner=[];
       const add=([x,y],nx,ny)=>{
         const o=-(p.w/2+wide),i=-p.w/2+Math.min(.55,p.w*.25);
         outer.push([x+nx*o,y+ny*o]);inner.push([x+nx*i,y+ny*i]);
@@ -3568,7 +3583,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       const history=paintedAt.get(node);
       // All casings in a layer go down before the ink. A late white
       // shoulder edge must never cut back into a sibling of its colour.
-      const shoulders=layer.items.flatMap(p=>['a','b'].flatMap(e=>(p['bilateral'+e]?[-1,1]:[p['step'+e]])
+      const shoulders=layer.items.flatMap(p=>['a','b'].flatMap(e=>(p['bilateral'+e]||p['axisShoulder'+e]?[-1,1]:[p['step'+e]])
         .map(side=>holdShoulder(p,e,side)).filter(Boolean)));
       if(again.length||shoulders.length)paint(again,casing,sameInkMask(layer,again,shoulders,history),shoulders);
       history.push({color,paths:again,shoulders});
