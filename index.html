@@ -2105,19 +2105,46 @@ function finishZoom(){
   zoomTimer=0;zoomAnchor=null;
   render();
 }
+const cameraStorageKey='map-camera-v221';
+let cameraInitialized=false;
+function saveCamera(){
+  if(!cameraInitialized)return;
+  try{
+    sessionStorage.setItem(cameraStorageKey,JSON.stringify({
+      hash:location.hash,x:cx,y:cy,z:scale
+    }));
+  }catch{
+    // The map remains usable when storage is disabled.
+  }
+}
+function restoreCamera(){
+  try{
+    const saved=JSON.parse(sessionStorage.getItem(cameraStorageKey));
+    if(saved?.hash===location.hash&&[saved.x,saved.y,saved.z].every(Number.isFinite)&&
+       saved.z>0&&saved.z<=3)return [saved.x,saved.y,saved.z];
+  }catch{
+    // An unavailable or invalid saved view falls back to the map link.
+  }
+  const [x,y,z]=location.hash.slice(1).split(',').map(Number);
+  if(x>0&&x<200000&&y>0&&y<150000&&z>=.01&&z<=3)return [x,y,z];
+  return null;
+}
+addEventListener('pagehide',saveCamera);
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden)saveCamera();
+});
 function resize(){
   clearZoomSprite();zoomAnchor=null;wheelTarget=null;wheelFrameTime=0;
-  const first=width===1;
   const previousRatio=ratio;
   width=stage.clientWidth;height=stage.clientHeight;
   ratio=Math.min(devicePixelRatio||1,highDensityTouch.matches?Math.min(3,Math.sqrt(4100000/(Math.max(1,width*height)))):2);
   if(ratio!==previousRatio){routeViews.length=offlineViews.length=labelViews.length=0;baseTiles.clear();}
   canvas.width=Math.round(width*ratio);canvas.height=Math.round(height*ratio);
-  if(first){
-    const [x,y,z]=location.hash.slice(1).split(',').map(Number);
-    if(x>0&&x<200000&&y>0&&y<150000&&z>=.01&&z<=3){
-      cx=x;cy=y;scale=z;render();
-    } else fit(false,true);
+  if(!cameraInitialized){
+    cameraInitialized=true;
+    const camera=restoreCamera();
+    if(camera){[cx,cy,scale]=camera;render();}
+    else fit(false,true);
   } else render();
 }
 function zoom(f,x=width/2,y=height/2,live=false,soften=false){
