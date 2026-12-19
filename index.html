@@ -3073,6 +3073,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         // first neighbouring stroke, not between their centre lines.
         // Minimum edge-to-edge clearance of the project's 3.17-unit grid.
         const clearance=unit*.27;
+        const spacing=inside?clearance:unit*.43; // a little extra air on the open side
         const slotAt=s=>{
           const q=shape(s),host=q.its[0],w=B.lane(host.j.l.id,s)?.w??host.j.l.w;
           const left=host.o+w/2-Math.min(host.w,host.loss);
@@ -3083,7 +3084,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         };
         const besideAt=s=>{
           const {left,outer}=slotAt(s);
-          return (inside?left:outer)+clearance+k.w/2;
+          return (inside?left:outer)+spacing+k.w/2;
         };
         const fitsInside=s=>{
           const {left,right}=slotAt(s);
@@ -3091,7 +3092,13 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         };
         if(inside&&!fitsInside(spot))continue;
         const round=unit*.85,wide=first.its.reduce((n,k)=>n+k.w,0)+(first.its.length-1)*unit*1.15;
-        const curve=Math.max(unit*5.5,2.4*(besideAt(spot)-k.u));
+        const offset=Math.max(0,besideAt(spot)-k.u);
+        const short=Math.max(unit*5.5,2.4*offset);
+        const long=Math.max(unit*7.55,3.3*offset);
+        const sides=on.length?2:1;
+        // A longer run lets the quintic ease flatten both tangent and
+        // curvature at the merge; short blocks keep enough room for the bar.
+        const curve=Math.max(short,Math.min(long,(hi-lo)/sides-unit*5));
         // As long as the block allows: about a third of it stays straight.
         const room=hi-lo-(on.length?2:1)*curve-unit*4;
         const flat=Math.max(unit*5,Math.min(room*.5,(hi-lo)*(on.length?.18:.32),(on.length?55:90)*scale));
@@ -3132,8 +3139,9 @@ Microsoft TypeScript runtime helpers: Apache-2.0
                 far.push(P(s,side*(c+w/2+casing/2)));
                 near.push(P(s,side*(c-w/2-Math.max(-.8,Math.min(casing/2,room)))));
               };
-              for(let m=0;m<=24;m++){
-                const s=back-dir*(flat+curve*(1-m/24)),f=smooth(m/24);
+              for(let m=0;m<=32;m++){
+                const u=m/32,s=back-dir*(flat+curve*(1-u));
+                const f=u*u*u*(10+u*(-15+6*u));
                 const u0=side*off(k.j.l,s)+(k.j.l.w-w)/2,h=f*(top(s)+(k.w-w)/2-u0);
                 if(clear<0&&h>w-Math.min(w,k.loss)+unit*.22)clear=line.length;
                 checkInside(s,u0+h,w);
