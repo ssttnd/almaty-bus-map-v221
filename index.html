@@ -3358,7 +3358,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       hit.lineTo(x+c*w/2+s*h/2,y+s*w/2-c*h/2);
       hit.lineTo(x+c*w/2-s*h/2,y+s*w/2+c*h/2);
       hit.lineTo(x-c*w/2-s*h/2,y-s*w/2+c*h/2);hit.closePath();
-      ink.push({x,y,origin,angle,box,hit,routes,labels:rows.flat().map(c=>c.label),
+      ink.push({x,y,origin,angle,box,hit,routes,size:[w,h],labels:rows.flat().map(c=>c.label),
         edge:t.edge,kind:branched?'branch':'cap',name:t.name});
       const rim=unique.size===1?mix(ribbon(routes[0]),.89):'#547171';
       const delta=[x-t.x,y-t.y],d=Math.hypot(...delta),leader=unitVector(origin,[x,y]);
@@ -3388,6 +3388,50 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       });
       context.restore();
     }
+    // Large termini get a quiet horizontal name, independent of the
+    // orientation of their numbered capsule.
+    const captionMin=scale<.48?9:6,captionBoxes=[];
+    context.font='650 '+(scale<.48?9.5:11)+'px system-ui';
+    for(const b of ink){
+      if(!b.name||b.routes.length<captionMin)continue;
+      const name=b.name.trim();
+      if(!name)continue;
+      const maxW=Math.min(182,width*.43);
+      let label=name;
+      while(context.measureText(label).width>maxW&&label.length>4)label=label.replace(/…?$/,'').slice(0,-1)+'…';
+      const w=context.measureText(label).width+12,h=scale<.48?15:18;
+      const [l,t,r,d]=b.box,[ax,ay]=b.origin;
+      const u=[Math.cos(b.angle),Math.sin(b.angle)],v=[-u[1],u[0]];
+      const away=dot([b.x-ax,b.y-ay],v)<0?-1:1;
+      const adjacent=(axis,half,side)=>[...off([b.x,b.y],axis,side*(half+(w*Math.abs(axis[0])+h*Math.abs(axis[1]))/2+4)),true];
+      const tries=[adjacent(v,b.size[1]/2,away),adjacent(v,b.size[1]/2,-away),
+        adjacent(u,b.size[0]/2,1),adjacent(u,b.size[0]/2,-1),
+        [(l+r)/2,t-h/2-3],[(l+r)/2,d+h/2+3],[l-w/2-4,(t+d)/2],[r+w/2+4,(t+d)/2]];
+      const free=([x,y,adj])=>{
+        const q=[x-w/2-2,y-h/2-1,x+w/2+2,y+h/2+1];
+        if(!visible([x,y])||ink.some(k=>(!adj||k!==b)&&overlaps(k.box,q))||captionBoxes.some(k=>overlaps(k,q))||dots.some(k=>overlaps(k,q)))return false;
+        return !strokes.some(({a,b,w,box})=>{
+          if(!overlaps(box,q))return false;
+          let lo=0,hi=1;
+          for(let i=0;i<2;i++){
+            const n=b[i]-a[i];
+            if(Math.abs(n)<.001){if(a[i]<q[i]-w||a[i]>q[i+2]+w)return false;continue;}
+            const p0=(q[i]-w-a[i])/n,p1=(q[i+2]+w-a[i])/n;
+            lo=Math.max(lo,Math.min(p0,p1));hi=Math.min(hi,Math.max(p0,p1));
+            if(lo>hi)return false;
+          }
+          return true;
+        });
+      };
+      const xy=tries.find(free);if(!xy)continue;
+      const [x,y]=xy,box=[x-w/2-2,y-h/2-1,x+w/2+2,y+h/2+1];
+      const path=new Path2D();path.roundRect(x-w/2,y-h/2,w,h,4);
+      context.fillStyle='#fbfcfa';context.fill(path);context.lineWidth=.75;context.strokeStyle='#778c88';context.stroke(path);
+      context.fillStyle='#294743';context.fillText(label,x,y);
+      captionBoxes.push(box);
+      b.caption={x,y,label,box,hit:path};
+    }
+
     context.restore();
     return ink;
   }
@@ -4844,10 +4888,10 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         context.strokeStyle='#173d40';context.lineWidth=barW;context.stroke(path);
         linkPaths.push({path,w:barW+4,routes:t.routes,color:'#173d40',kind:'Конечная'});
         const bar=t.bars[0]&&[t.bars[0][0],t.bars.at(-1)[1]];
-        terminalMarks.push({x:t.x,y:t.y,routes:t.routes,bar,edge:t.i,kind:t.kind,name:t.name,
+        terminalMarks.push({x:t.x,y:t.y,routes:t.routes,bar,edge:t.i,kind:t.kind,name:t.i===LG.station?'Алматы-2':t.name,
           reference:t.kind==='stub'?t.branches[0]?.line[0]:null});
         blocks.push({x:t.x,y:t.y,edge:t.i,routes:t.routes,bars:t.count,kind:t.kind,hit:t.hit,inside:t.inside,crossed:t.crossed,other:t.other,cuts:(t.cuts||[]).map(c=>c.lane),name:t.name});
-        if(t.i===LG.station&&scale>=.35&&t.kind==='bar'){
+        if(t.i===LG.station&&scale>=.35&&t.kind==='bar'&&!el('showTerminalBadges').checked){
           context.font='bold 13px system-ui';context.textAlign='center';
           context.textBaseline='middle';context.lineWidth=4;
           context.strokeStyle='white';context.fillStyle='#173d40';
@@ -4949,8 +4993,11 @@ Microsoft TypeScript runtime helpers: Apache-2.0
     drawnPaths=perRoute?[...routePaths]:[];
     const badges=terminalBadges(context,terminalMarks,blocks,G,pad,lanePaths);
     window.LG_TERMS.badges=badges;
-    for(const b of badges)drawnRibbons.push({path:b.hit,width:0,fill:true,routes:b.routes,kind:'Конечная'});
-    const terminalBoxes=badges.map(b=>b.box),arrowBoxes=terminalBoxes.slice(),visibleArrows=[];
+    for(const b of badges){
+      drawnRibbons.push({path:b.hit,width:0,fill:true,routes:b.routes,kind:'Конечная'});
+      if(b.caption)drawnRibbons.push({path:b.caption.hit,width:0,fill:true,routes:b.routes,kind:b.name});
+    }
+    const terminalBoxes=badges.flatMap(b=>b.caption?[b.box,b.caption.box]:[b.box]),arrowBoxes=terminalBoxes.slice(),visibleArrows=[];
     window.LG_ARROWS=visibleArrows;
     // The direction is measured on the ordered CityBus trace, not
     // inferred from the direction in which a graph edge was stored.
