@@ -3262,161 +3262,142 @@ Microsoft TypeScript runtime helpers: Apache-2.0
     return {list:out,barW,joints,kept};
   }
 
-  // The layout follows the branch / crossbar; the text never turns with it.
-  function terminalBadges(context,list,blocks,G,pad,lanes){
+  // Fixed-width terminal shields replace the crossbar where there is room.
+  // One row is anchored to the stop; additional rows grow away from traffic.
+  function terminalBadges(context,list,G,pad,lanes){
     if(!el('showTerminalBadges').checked||scale<(selected.size?.12:.20))return [];
-    const full=scale>=.82,limit=scale<.30?1:scale<.50?2:3;
-    const named=scale<.50?9:6,font=full?10.5:9.5,titleFont=full?11.5:10;
-    const rowH=full?16:14,gap=3.5,padding=4;
+    const full=scale>=.82,cap=scale<.30?1:scale<.50?2:3;
+    const font=full?10:9.5,rowH=full?14:13,w=66,sidePad=2.5,gap=1.6;
     const position=[0,1,2,3,4,5,6].map(i=>data.palette['f'+i]);
-    const namesByColor=r=>colors[r]||'#54716b';
-    const colorRGB=c=>[1,3,5].map(k=>parseInt(c.slice(k,k+2),16));
-    const tint=(c,b,f)=>'rgb('+colorRGB(c).map((v,k)=>Math.round(v*f+b[k]*(1-f))).join(',')+')';
-    const inkColor=c=>tint(c,[30,43,46],c==='#f2b705'?.35:.75);
-    const bg=c=>tint(c,[255,255,255],c==='#f2b705'?.19:.09);
-    const widthOf=a=>a.reduce((n,c,i)=>n+c.w+(i?gap:0),0);
-    const dot=(p,u)=>p[0]*u[0]+p[1]*u[1],sub=(a,b)=>[a[0]-b[0],a[1]-b[1]];
-    const dir=(a,b)=>{const [x,y]=sub(b,a),d=Math.hypot(x,y)||1;return [x/d,y/d];};
-    const move=(p,u,k)=>[p[0]+u[0]*k,p[1]+u[1]*k];
+    const color=r=>colors[r]||'#54716b';
+    const tint=(c,b,f)=>'rgb('+[1,3,5].map((i,k)=>Math.round(f*parseInt(c.slice(i,i+2),16)+(1-f)*b[k])).join(',')+')';
+    const rect=(x,y,w,h)=>[x-w/2,y-h/2,x+w/2,y+h/2];
+    const upright=a=>a>Math.PI/2?a-Math.PI:a< -Math.PI/2?a+Math.PI:a;
     const overlaps=(a,b)=>a[0]<b[2]&&a[2]>b[0]&&a[1]<b[3]&&a[3]>b[1];
-    const boxAt=(x,y,w,h)=>[x-w/2-2,y-h/2-2,x+w/2+2,y+h/2+2];
-    const visible=([x,y])=>x+routeShiftX>=-pad-58&&x+routeShiftX<=width+pad+58&&
-      y+routeShiftY>=-pad-58&&y+routeShiftY<=height+pad+58;
-    const strokes=[];
-    for(const l of lanes)for(let j=1;j<l.line.length;j++){
-      const a=l.line[j-1],b=l.line[j],w=l.w/2+1;
-      strokes.push({a,b,w,box:[Math.min(a[0],b[0])-w,Math.min(a[1],b[1])-w,
-        Math.max(a[0],b[0])+w,Math.max(a[1],b[1])+w]});
+    const info=[],tracks=[];
+    for(const l of lanes){
+      for(let i=1;i<l.line.length;i++){
+        const a=l.line[i-1],b=l.line[i],r=l.w/2+.6;
+        tracks.push({l,a,b,r,box:[Math.min(a[0],b[0])-r,Math.min(a[1],b[1])-r,Math.max(a[0],b[0])+r,Math.max(a[1],b[1])+r]});
+      }
     }
-    const hits=(q,{a,b,w,box})=>{
-      if(!overlaps(box,q))return false;
+    const hits=(q,{a,b,r,box},layout)=>{
+      if(!overlaps(q,box))return false;
+      const {x,y,c,s,h}=layout;
+      const local=p=>[(p[0]-x)*c+(p[1]-y)*s,-(p[0]-x)*s+(p[1]-y)*c];
+      a=local(a);b=local(b);
       let lo=0,hi=1;
       for(let i=0;i<2;i++){
-        const d=b[i]-a[i];
-        if(Math.abs(d)<.001){if(a[i]<q[i]-w||a[i]>q[i+2]+w)return false;continue;}
-        const u=(q[i]-w-a[i])/d,v=(q[i+2]+w-a[i])/d;
-        lo=Math.max(lo,Math.min(u,v));hi=Math.min(hi,Math.max(u,v));
+        const d=b[i]-a[i],edge=(i?h:w)/2+r;
+        if(Math.abs(d)<.001){if(Math.abs(a[i])>edge)return false;continue;}
+        const m=(-edge-a[i])/d,n=(edge-a[i])/d;
+        lo=Math.max(lo,Math.min(m,n));hi=Math.min(hi,Math.max(m,n));
         if(lo>hi)return false;
       }
       return true;
     };
-    const badges=[],otherStops=blocks.map(b=>[b.x,b.y]);
-    context.save();
-    context.textAlign='left';context.textBaseline='middle';
+    const widthOf=row=>row.reduce((n,c,i)=>n+c.w+(i?gap:0),0);
+    context.save();context.font='700 '+font+'px system-ui';
+    context.textAlign='center';context.textBaseline='middle';
     for(const t of list.sort((a,b)=>b.routes.length-a.routes.length||a.x-b.x||a.y-b.y)){
-      const p=[t.x,t.y];if(!t.bar||!visible(p))continue;
+      if(t.x+routeShiftX< -pad-w||t.x+routeShiftX>width+pad+w||
+         t.y+routeShiftY< -pad-70||t.y+routeShiftY>height+pad+70)continue;
       const routes=[...new Set(t.routes)].filter(r=>!selected.size||selected.has(r)).sort(byNumber);
       if(!routes.length)continue;
       const groups=new Map();
-      for(const r of routes){
-        const c=namesByColor(r);
-        if(!groups.has(c))groups.set(c,[]);
-        groups.get(c).push(r);
-      }
-      const bundle=[...groups.entries()].sort((a,b)=>position.indexOf(a[0])-position.indexOf(b[0]));
-      // Preserve colour diversity when only a few numbers fit.
+      for(const r of routes){const c=color(r);if(!groups.has(c))groups.set(c,[]);groups.get(c).push(r);}
+      const palette=[...groups.keys()].sort((a,b)=>position.indexOf(a)-position.indexOf(b));
       const priority=[];
-      for(let i=0;i<routes.length;i++)for(const [,rs] of bundle)if(rs[i])priority.push(rs[i]);
-      const pick=new Set(full?routes:priority.slice(0,limit)),remaining=routes.length-pick.size;
-      context.font='700 '+font+'px system-ui';
-      const cells=[],textW=txt=>context.measureText(txt).width;
-      for(const [color,rs] of bundle){
-        const seen=rs.filter(r=>pick.has(r));
-        if(!seen.length)continue;
-        let part=[];
-        for(const label of seen){
-          const next=part.concat(label);
-          if(part.length&&(next.length>4||textW(next.join('  '))>105)){
-            const txt=part.join('  ');cells.push({color,txt,w:textW(txt)+9});part=[];
+      for(let i=0;i<routes.length;i++)for(const c of palette)if(groups.get(c)[i])priority.push(groups.get(c)[i]);
+      const cell=(label,c)=>({label,c,w:context.measureText(label).width+2});
+      let visible,rows;
+      const build=count=>{
+        visible=new Set(priority.slice(0,count));
+        const available=w-2*sidePad,chunks=[];
+        for(const c of palette){
+          const cells=groups.get(c).filter(r=>visible.has(r)).map(r=>cell(r,c));
+          if(!cells.length)continue;
+          let parts=[[]];
+          for(const a of cells){
+            if(parts.at(-1).length&&widthOf(parts.at(-1))+gap+a.w>available)parts.push([]);
+            parts.at(-1).push(a);
           }
-          part.push(label);
+          // Prefer two balanced rows to a 3+1 split where possible.
+          if(parts.length===2&&parts[0].length>parts[1].length+1&&
+             widthOf([parts[0].at(-1),...parts[1]])<=available)parts[1].unshift(parts[0].pop());
+          chunks.push(...parts);
         }
-        const txt=part.join('  ');cells.push({color,txt,w:textW(txt)+9});
-      }
-      if(remaining){const txt='+'+remaining;cells.push({txt,w:textW(txt)+7});}
-      const compact=!remaining&&cells.length===1&&routes.length<named;
-      const rows=[[]],rowLimit=Math.min(full?148:114,Math.max(87,width*.37));
-      for(const cell of cells){
-        const row=rows.at(-1);
-        if(row.length&&widthOf(row)+gap+cell.w>rowLimit)rows.push([]);
-        rows.at(-1).push(cell);
-      }
-      let title=routes.length>=named?(t.name||'').trim():'';
-      context.font='650 '+titleFont+'px system-ui';
-      while(title.length>4&&textW(title)>rowLimit)title=title.replace(/…$/,'').slice(0,-1)+'…';
-      const titleH=title?titleFont+6:0;
-      const w=Math.max(...rows.map(widthOf),title?textW(title)+2:0)+2*(compact?0:padding),h=rows.length*rowH+2*(compact?0:padding)+titleH;
-      const cross=dir(...t.bar),along=[cross[1],-cross[0]],branch=t.kind==='branch'||t.kind==='loop';
-      const axis=branch?along:cross,normal=[-axis[1],axis[0]];
+        if(routes.length>count)chunks.push([cell('+'+(routes.length-count))]);
+        rows=[[]];
+        const pack=routes.length>=8?chunks.flat().map(c=>[c]):chunks;
+        for(const chunk of pack){
+          const row=rows.at(-1);
+          if(row.length&&widthOf(row)+gap+widthOf(chunk)>available)rows.push([]);
+          rows.at(-1).push(...chunk);
+        }
+      };
+      let count=full?routes.length:Math.min(cap,routes.length);
+      build(count);
+      while(!full&&rows.length>1&&count>1)build(--count);
+      const h=rowH*rows.length+3;
       const g=t.edge!==undefined?G.get(t.edge):null;
-      let sign=1,ref=t.reference;
-      if(g?.sp?.length>1){
-        if(branch)ref=nearestOn(g.sp.flat(),...p).slice(0,2);
+      let ref=t.reference;
+      if(g){
+        if(t.kind==='branch'||t.kind==='loop')ref=nearestOn(g.sp.flat(),t.x,t.y);
         else if(!ref){
           const a=g.sp[0],b=g.sp.at(-1);
-          ref=Math.hypot(...sub(a,p))<Math.hypot(...sub(b,p))?g.sp[1]:g.sp.at(-2);
+          ref=Math.hypot(a[0]-t.x,a[1]-t.y)<Math.hypot(b[0]-t.x,b[1]-t.y)?g.sp[1]:g.sp.at(-2);
         }
       }
-      if(ref)sign=dot(sub(p,ref),normal)<0?-1:1;
-      const exit=[normal[0]*sign,normal[1]*sign];
-      const reach=u=>Math.min(w/(2*Math.max(.001,Math.abs(u[0]))),h/(2*Math.max(.001,Math.abs(u[1]))));
-      const wall=branch?Math.hypot(...sub(...t.bar))/2:2.4;
-      const direct=reach(exit)+wall+4;
-      let placed=null,fallback=null;
-      const candidates=[[1,0,0],[1,4,-.22],[1,4,.22],[1,8,0],[1,6,-.5],[1,6,.5],[-1,2,0],
-                       [1,15,-.45],[1,15,.45],[-1,8,-.45],[-1,8,.45],[1,25,0]]
-        .map(([side,out,s])=>move(move(p,exit,side*(direct+out)),axis,w*s));
-      const safeSides=[[1,0],[-1,0],[0,1],[0,-1]]
-        .sort((a,b)=>dot(b,exit)-dot(a,exit));
-      for(const u of safeSides){
-        const v=[-u[1],u[0]];
-        for(const n of [9,16,25])for(const d of [0,12,-12])
-          candidates.push(move(move(p,u,reach(u)+n),v,d));
+      const long=t.bar?Math.atan2(t.bar[1][1]-t.bar[0][1],t.bar[1][0]-t.bar[0][0]):0;
+      const angles=rows.length>2?[0]:[upright(long),upright(long-Math.PI/2)];
+      const shift=(h-rowH)/2;
+      let best=null;
+      for(const angle of angles){
+        const c=Math.cos(angle),s=Math.sin(angle),prefer=ref&&(ref[1]-t.y)*c-(ref[0]-t.x)*s>0?-1:1;
+        for(const sy of (shift?[prefer,-prefer]:[prefer]))for(const dx of [0,-10,10,-21,21,-29,29]){
+          const x=t.x+c*dx-s*sy*shift,y=t.y+s*dx+c*sy*shift;
+          const box=rect(x,y,w*Math.abs(c)+h*Math.abs(s)+3,w*Math.abs(s)+h*Math.abs(c)+3);
+          if(info.some(m=>overlaps(m.box,box)))continue;
+          // A mark may sit on its own line; it should not obscure its neighbours.
+          const traffic=tracks.reduce((n,q)=>n+(!q.l.routes.some(r=>routes.includes(r))&&hits(box,q,{x,y,c,s,h})?1:0),0);
+          const cost=traffic*45+Math.abs(dx)+(sy===prefer?0:5)+Math.abs(angle)*11;
+          if(!best||cost<best.cost)best={x,y,box,angle,cost};
+        }
       }
-      for(const [x,y] of candidates){
-        const box=boxAt(x,y,w,h);
-        if(!visible([x,y])||badges.some(b=>overlaps(box,b.box))||
-          otherStops.some(q=>(q[0]!==p[0]||q[1]!==p[1])&&overlaps(box,boxAt(...q,5,5))))continue;
-        const n=strokes.filter(z=>hits(box,z)).length;
-        if(n){if(!fallback||n<fallback.n)fallback={x,y,box,n};continue;}
-        placed={x,y,box};break;
-      }
-      placed??=fallback;if(!placed)continue;
-      const {x,y,box}=placed,shape=new Path2D();
-      shape.roundRect(x-w/2,y-h/2,w,h,Math.min(h/2,compact?8:7));
-      const dx=Math.max(Math.abs(x-p[0])-w/2,0),dy=Math.max(Math.abs(y-p[1])-h/2,0);
-      if(Math.hypot(dx,dy)>7&&Math.hypot(dx,dy)<30){
-        const target=[Math.max(x-w/2,Math.min(x+w/2,p[0])),Math.max(y-h/2,Math.min(y+h/2,p[1]))];
-        const start=move(p,dir(p,target),3.5);
-        context.strokeStyle='#879891';context.lineWidth=.75;context.beginPath();
-        context.moveTo(...start);context.lineTo(...target);context.stroke();
-      }
+      if(!best)continue;
+      const {x,y,box,angle}=best,shape=new Path2D();
+      shape.roundRect(-w/2,-h/2,w,h,Math.min(7,h/2));
+      const hit=new Path2D();hit.addPath(shape,new DOMMatrix().translate(x,y).rotate(angle*180/Math.PI));
+      context.save();context.translate(x,y);context.rotate(angle);
       context.fillStyle='#fff';context.fill(shape);
-      const plain=groups.size===1&&title==='';
-      context.strokeStyle=plain?tint(cells[0].color||'#54716b',[113,141,137],.78):'#b4c2bd';
-      context.lineWidth=plain?1:.85;context.stroke(shape);
-      if(title){
-        context.font='650 '+titleFont+'px system-ui';context.fillStyle='#2c4944';
-        context.fillText(title,x-w/2+padding+1,y-h/2+padding+titleFont/2);
-      }
-      context.font='700 '+font+'px system-ui';
+      const mono=groups.size===1;
+      context.strokeStyle=mono?tint(palette[0],[105,135,127],.75):'#81958c';
+      context.lineWidth=mono?.9:.8;context.stroke(shape);
       rows.forEach((row,j)=>{
-        let left=title?x-w/2+padding:x-widthOf(row)/2;
-        const cy=y-h/2+(compact?0:padding)+titleH+rowH*(j+.5);
-        for(const cell of row){
-          if(!compact&&cell.color){
-            context.fillStyle=bg(cell.color);context.beginPath();
-            context.roundRect(left,cy-rowH/2,cell.w,rowH,3.75);context.fill();
+        let a=-widthOf(row)/2;
+        const cy=-h/2+1.5+rowH*(j+.5);
+        for(let i=0;i<row.length;){
+          const start=i,left=a,c=row[i].c;
+          while(i<row.length&&row[i].c===c)a+=row[i++].w+gap;
+          if(c&&!mono){
+            context.fillStyle=tint(c,[255,255,255],c==='#f2b705'?.19:.105);
+            context.beginPath();context.roundRect(left,cy-rowH/2+1,a-left-gap,rowH-2,3);context.fill();
           }
-          context.fillStyle=cell.color?inkColor(cell.color):'#647a73';
-          context.fillText(cell.txt,left+(cell.color?4.5:3.5),cy+.2);left+=cell.w+gap;
+          let pos=left;
+          for(const token of row.slice(start,i)){
+            context.fillStyle=c?tint(c,[29,42,47],c==='#f2b705'?.35:.76):'#647a73';
+            context.fillText(token.label,pos+token.w/2,cy+.2);pos+=token.w+gap;
+          }
         }
       });
-      badges.push({x,y,origin:p,angle:0,box,hit:shape,routes,labels:[...pick,...(remaining?['+'+remaining]:[])],
-        edge:t.edge,kind:branch?'branch':'cap',name:t.name,caption:title||null});
+      context.restore();
+      info.push({x,y,origin:[t.x,t.y],angle,box,hit,routes,
+        labels:rows.flat().map(c=>c.label),edge:t.edge,
+        kind:t.kind==='branch'||t.kind==='loop'?'branch':'cap',name:t.name,key:t.key,width:w});
     }
     context.restore();
-    return badges;
+    return info;
   }
 
   window.strokeLG=function(context,pad){
@@ -4746,7 +4727,10 @@ Microsoft TypeScript runtime helpers: Apache-2.0
     }
     // One perpendicular stop bar for a whole terminating bundle.
     // A service ending on a continuing lane gets no artificial spur.
-    const blocks=[],terminalMarks=[];
+    const blocks=[],terminalMarks=[],terminalBars=[];
+    const drawCap=(path,w)=>{context.strokeStyle='#fff';context.lineWidth=w+2;context.stroke(path);
+      context.strokeStyle='#173d40';context.lineWidth=w;context.stroke(path);};
+    const holdCap=(path,w)=>{terminalBars.push([path,w]);};
     if(terminal&&G.has(terminal.westTail)&&G.has(terminal.eastTail)&&
        (visSet.has(terminal.westTail)||visSet.has(terminal.eastTail))){
       const {along:u,normal:v}=terminal,tap=terminal.tap.map(p=>p*scale);
@@ -4807,11 +4791,10 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       if(scale>=.15){
         const bar=new Path2D(),w=Math.min(5,Math.max(2,unit*.48));
         bar.moveTo(...point(-span/2-pads,depth));bar.lineTo(...point(span/2+pads,depth));
-        context.strokeStyle='#fff';context.lineWidth=w+2;context.stroke(bar);
-        context.strokeStyle='#173d40';context.lineWidth=w;context.stroke(bar);
+        holdCap(bar,w);
         const routes=tracks.flatMap(p=>p.routes),[x,y]=point(0,depth);
         linkPaths.push({path:bar,w:w+4,routes,color:'#173d40',kind:'Конечная'});
-        terminalMarks.push({x,y,routes,kind:'stub',
+        terminalMarks.push({x,y,routes,key:terminalBars.length-1,kind:'stub',
           bar:[point(-span/2-pads,depth),point(span/2+pads,depth)],reference:tap});
         blocks.push({x,y,routes,bars:1,name:'Мкр. Горный гигант',tap,along:u,normal:v,
           corner:terminal.junction.map(p=>p*scale),circles,unit,slotPitch});
@@ -4866,11 +4849,10 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       for(const t of list){
         const path=new Path2D();
         for(const [p,q] of t.bars){path.moveTo(...p);path.lineTo(...q);}
-        context.strokeStyle='#fff';context.lineWidth=barW+2;context.stroke(path);
-        context.strokeStyle='#173d40';context.lineWidth=barW;context.stroke(path);
+        holdCap(path,barW);
         linkPaths.push({path,w:barW+4,routes:t.routes,color:'#173d40',kind:'Конечная'});
         const bar=t.bars[0]&&[t.bars[0][0],t.bars.at(-1)[1]];
-        terminalMarks.push({x:t.x,y:t.y,routes:t.routes,bar,edge:t.i,kind:t.kind,name:t.i===LG.station?'Алматы-2':t.name,
+        terminalMarks.push({x:t.x,y:t.y,routes:t.routes,bar,key:terminalBars.length-1,edge:t.i,kind:t.kind,name:t.i===LG.station?'Алматы-2':t.name,
           reference:t.kind==='stub'?t.branches[0]?.line[0]:null});
         blocks.push({x:t.x,y:t.y,edge:t.i,routes:t.routes,bars:t.count,kind:t.kind,hit:t.hit,inside:t.inside,crossed:t.crossed,other:t.other,cuts:(t.cuts||[]).map(c=>c.lane),name:t.name});
         if(t.i===LG.station&&scale>=.35&&t.kind==='bar'&&!el('showTerminalBadges').checked){
@@ -4922,7 +4904,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       }
       const mid=(spans[0][0]+spans.at(-1)[1])/2,X=x-dy*mid,Y=y+dx*mid;
       if(blocks.some(b=>Math.hypot(b.x-X,b.y-Y)<14))continue;
-      terminalMarks.push({x:X,y:Y,routes,edge:i,kind:'bar',reference:[X-dx,Y-dy],
+      terminalMarks.push({x:X,y:Y,routes,edge:i,key:terminalBars.length,kind:'bar',reference:[X-dx,Y-dy],
         bar:[[x-dy*spans[0][0],y+dx*spans[0][0]],
              [x-dy*spans.at(-1)[1],y+dx*spans.at(-1)[1]]]});
       blocks.push({x:X,y:Y,routes,bars:runs.length,...(i===terminal?.spur?{name:'Мкр. Горный гигант'}:{})});
@@ -4933,8 +4915,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         path.lineTo(x-dy*(hi+pad),y+dx*(hi+pad));
       }
       const w=Math.min(5,Math.max(2,unit*.48));
-      context.strokeStyle='#fff';context.lineWidth=w+2;context.stroke(path);
-      context.strokeStyle='#173d40';context.lineWidth=w;context.stroke(path);
+      holdCap(path,w);
       linkPaths.push({path,w:w+4,routes,color:'#173d40',kind:'Конечная'});
       if(i===LG.station&&scale>=.35){
         context.font='bold 13px system-ui';context.textAlign='center';
@@ -4973,7 +4954,9 @@ Microsoft TypeScript runtime helpers: Apache-2.0
     }
     drawnRibbons=perRoute?[]:lanePaths.concat(linkPaths).map(p=>({path:p.path,width:p.w,routes:p.routes,color:p.color,kind:p.kind,key:p.key,trace:p.trace}));
     drawnPaths=perRoute?[...routePaths]:[];
-    const badges=terminalBadges(context,terminalMarks,blocks,G,pad,lanePaths);
+    const badges=terminalBadges(context,terminalMarks,G,pad,lanePaths);
+    const covered=new Set(badges.map(b=>b.key));
+    terminalBars.forEach(([path,w],i)=>{if(!covered.has(i))drawCap(path,w);});
     window.LG_TERMS.badges=badges;
     for(const b of badges)
       drawnRibbons.push({path:b.hit,width:0,fill:true,routes:b.routes,kind:'Конечная'});
