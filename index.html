@@ -3224,11 +3224,10 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       if(!perRoute&&!stub&&!a.place.pin&&!a.place.terminalGroup&&!sideHint&&
          best.branches.length&&best.branches[0].k.rest.length){
         const b=best.branches[0],s=best.s,l=B.lane(b.k.j.l.id,s);
-        const n=B.normal(s),from=Math.min(...best.branches.map(q=>q.from),s);
-        const to=Math.max(...best.branches.map(q=>q.from),s);
-        const widthAdds=Math.abs(b.k.loss-b.k.w)<unit*.06;
-        const aligned=[from,s,to].every(q=>{const v=B.normal(q);return n[0]*v[0]+n[1]*v[1]>.992;});
-        if(widthAdds&&aligned&&l&&s>=lo&&s<=hi){
+                const widthAdds=Math.abs(b.k.loss-b.k.w)<unit*.06;
+        // A bend elsewhere on the hypothetical taper cannot veto a
+        // half-mark cut across the actual lane at this point.
+        if(widthAdds&&l&&s>=lo&&s<=hi){
           const middle=P(s,l.o),tip=P(s,l.o+best.side*l.w/2);
           out.push({kind:'bar',x:tip[0],y:tip[1],i:a.i,name:a.place.name,reference:middle,
             half:true,count:1,routes:part.flatMap(j=>[...j.routes,...j.extra]),
@@ -3295,7 +3294,31 @@ Microsoft TypeScript runtime helpers: Apache-2.0
 
   // Shields align to the terminal geometry and extend onto clear map space.
   // Busy terminal throats may use a wider shield where it fits.
-  const terminalSockets=new Map();
+  const terminalPositions=new Map(),terminalSeedAreas=new Set();
+  let terminalSeedActive=false,terminalSeedContext;
+  function seedTerminalPositions(){
+    if(terminalSeedActive||!el('showTerminalBadges').checked||!terminalFade())return;
+    // Pick map anchors from the widest (in map metres) compact badges,
+    // not from the current magnification. Later zooms reuse that pocket.
+    const stride=2200,x=Math.round(cx/stride),y=Math.round(cy/stride);
+    const key=[x,y,window.LG_LEVEL,el('gapMode').value,el('lanes').checked,
+      el('allTurns').checked,el('newTermini').checked,...selected].join('|');
+    if(terminalSeedAreas.has(key))return;
+    terminalSeedAreas.add(key);
+    const old=[scale,cx,cy,width,height,routeShiftX,routeShiftY];
+    const reference=selected.size?.15:.24;
+    terminalSeedContext??=document.createElement('canvas').getContext('2d');
+    terminalSeedActive=true;
+    try{
+      scale=reference;cx=x*stride;cy=y*stride;
+      width=Math.max(1500,Math.ceil((old[3]/old[0]+stride+320)*reference));
+      height=Math.max(1180,Math.ceil((old[4]/old[0]+stride+320)*reference));
+      window.strokeLG(terminalSeedContext,0);
+    }finally{
+      [scale,cx,cy,width,height,routeShiftX,routeShiftY]=old;
+      terminalSeedActive=false;
+    }
+  }
   // Ease into the map's ribbon scale, then keep the symbol size fixed
   // relative to the geometry, not fixed in screen pixels.
   const markWorldSize=zoomFactor(1.45),markFarSize=zoomFactor(.55);
@@ -3310,11 +3333,12 @@ Microsoft TypeScript runtime helpers: Apache-2.0
   function terminalBadges(context,list,G,pad,lanes,measureOnly=false){
     if(!el('showTerminalBadges').checked)return [];
     // Match the direction arrows' scale curve. Fade out before labels become illegible.
-    const ink=markInk(1.29);
+    const ink=markInk(1.38);
     const opacity=terminalFade();
     if(!opacity)return [];
     const full=scale>=.82,cap=scale<.30?1:scale<.50?2:3;
-    const font=10*ink,rowH=14*ink,sidePad=2.5*ink,gap=1.6*ink;
+    const typeBoost=smooth((scale-.48)/.55),font=(10+.9*typeBoost)*ink,rowH=(14+typeBoost)*ink,sidePad=4*ink,gap=1.6*ink;
+    const inset=ink,frameRadius=8*ink,chipRadius=frameRadius-sidePad;
     const position=[0,1,2,3,4,5,6].map(i=>data.palette['f'+i]);
     const color=r=>colors[r]||'#54716b';
     const tint=(c,b,f)=>'rgb('+[1,3,5].map((i,k)=>Math.round(f*parseInt(c.slice(i,i+2),16)+(1-f)*b[k])).join(',')+')';
@@ -3354,11 +3378,11 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       const groups=new Map();
       for(const r of routes){const c=color(r);if(!groups.has(c))groups.set(c,[]);groups.get(c).push(r);}
       let palette=[...groups.keys()].sort((a,b)=>position.indexOf(a)-position.indexOf(b));
-      const key=[t.edge,t.kind,t.name,routes.join(','),el('gapMode').value,el('lanes').checked].join('|');
-      const socket=t.kind==='stub'?null:terminalSockets.get(key);
+      const key=[t.edge,t.kind,t.name,routes.join(','),window.LG_LEVEL,el('gapMode').value,el('lanes').checked,el('newTermini').checked].join('|');
+      const pin=terminalPositions.get(key);
       const priority=[];
       for(let i=0;i<routes.length;i++)for(const c of palette)if(groups.get(c)[i])priority.push(groups.get(c)[i]);
-      const cell=(label,c)=>({label,c,w:context.measureText(label).width+2*ink});
+      const cell=(label,c)=>({label,c,w:context.measureText(label).width+3.6*ink});
       const g=t.edge!==undefined?G.get(t.edge):null,stub=t.kind==='stub';
       let ref=t.reference;
       if(g){
@@ -3376,7 +3400,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       // A continuous zoom may change the table, not its reading axis.
       // The flatter of the two aligned orientations is independent of contents.
       angles.sort((a,b)=>Math.abs(a)-Math.abs(b));
-      angles.length=1;
+      angles.splice(0,angles.length,pin?.angle??angles[0]);
       const barU=[Math.cos(long),Math.sin(long)],barV=[-barU[1],barU[0]];
       const preferColumns=Math.abs(barU[0])>=Math.abs(barU[1]);
       const invert=barU[preferColumns?0:1]<0?-1:1;
@@ -3403,29 +3427,28 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         .map(w=>ink*(66+(w-66)*expand));
       const local=rect(t.x,t.y,455,455),near=tracks.filter(q=>overlaps(q.box,local));
       const adjacent=list.filter(b=>b!==t&&Math.abs(t.x-b.x)<230&&Math.abs(t.y-b.y)<230);
-      const gapSteps=socket?Array.from({length:51},(_,i)=>i+2):
-        [3,4,5,6,7,8,9,10,12,14,16,19,22,26,31,37,44,52];
+      const gapSteps=[3,4,5,6,7,8,9,10,12,14,16,19,22,26,31,37,44,52];
       // A render can shorten the badge or glide away along the same axis,
       // but no zoom frame should reselect its side, tilt, or sideways slot.
       const exit=hint[0]*barV[0]+hint[1]*barV[1]>=0?barV:barV.map(v=>-v);
       const sameSide=stub?[{u:exit,facing:1},{u:barU,facing:0},{u:barU.map(x=>-x),facing:0}]:sides;
-      const layout=(num,expanded)=>{
+      const layout=(num,expanded,atPin=false)=>{
        let best=null;
        const maxVisible=Math.min(num,routes.length);
        // Even above the expansion threshold, compact contents are safer
        // than dropping the whole terminal label when a nearby ribbon crowds it.
-       const counts=Array.from({length:maxVisible+1},(_,i)=>maxVisible-i);
+       const counts=routes.length===1?[1]:Array.from({length:maxVisible+1},(_,i)=>maxVisible-i);
        const wantTable=expanded&&palette.length>1;
        const plans=widths.map((w,i)=>({w,index:i,table:false}));
        if(wantTable)plans.unshift(...widths.map((w,i)=>({w,index:i,table:true})));
        for(const count of counts){
+        if(atPin&&expanded&&count<maxVisible&&scale>=.95&&!pin.near)break;
         const visible=new Set(priority.slice(0,count));
         const cells=palette.flatMap(c=>groups.get(c).filter(r=>visible.has(r)).map(r=>cell(r,c)));
         if(routes.length>count)cells.push(cell('+'+(routes.length-count)));
         const slot=Math.max(...cells.map(c=>c.w));
         for(const c of cells)c.w=slot;
         for(const angle of angles){
-         if(socket&&Math.abs(Math.cos(angle-socket.angle))<.96)continue;
          const c=Math.cos(angle),s=Math.sin(angle),capAligned=Math.abs(c*barU[0]+s*barU[1])>.7;
          // Rows/columns are in badge coordinates, not the screen axes.
          // A ninety-degree placement change must also transpose the bands.
@@ -3477,16 +3500,24 @@ Microsoft TypeScript runtime helpers: Apache-2.0
               start=end;
             }
           }else for(let i=0;i<cells.length;i+=cols)rows.push(cells.slice(i,i+cols));
-          const rw=2*sidePad+Math.max(...rows.map(widthOf)),rh=rowH*rows.length+3*ink;
+          const rw=2*sidePad+Math.max(...rows.map(widthOf)),rh=rowH*rows.length+2*(sidePad-inset);
           {
-            // Use the same selected angle for collision checks and paint.
-            // Near and far, keep the cross-section of a large shared badge
-            // proportional to its actual bar; don't enlarge the type to fill a gap.
-            const ratio=stub&&routes.length>=4?Math.max(.66,Math.min(1.34,.94*barSpan/(capAligned?rw:rh))):1;
-            const w=rw*(capAligned?ratio:Math.min(1,ratio)),h=rh*(capAligned?Math.min(1,ratio):ratio);
-            if(stub&&routes.length>=4&&scale<.82&&(capAligned?w:h)>barSpan*1.18)continue;
+            // Fit the shield to the type, never the type to the shield.
+            const w=rw,h=rh;
+            if(atPin){
+              const x=pin.x*scale,y=pin.y*scale,dx=x-t.x,dy=y-t.y,d=Math.hypot(dx,dy)||1;
+              const u=[dx/d,dy/d];
+              const half=Math.min(w/2/(Math.abs(u[0]*c+u[1]*s)||1e-9),h/2/(Math.abs(-u[0]*s+u[1]*c)||1e-9));
+              const box=rect(x,y,w*Math.abs(c)+h*Math.abs(s)+3,w*Math.abs(s)+h*Math.abs(c)+3);
+              const capGap=d-half;
+              if(capGap<ink*1.5||info.some(m=>overlaps(m.box,box))||
+                 adjacent.some(b=>overlaps(box,rect(b.x,b.y,7,7)))||
+                 near.some(q=>hits(box,q,{x,y,c,s,w,h})))continue;
+              const leader=capGap>4*ink?near:null;
+              return {x,y,box,angle,cost:0,w,h,rw,rh,rows,table:table?(columns?'columns':'rows'):null,
+                capGap,axis:u,lateral:0,leader,pinned:true};
+            }
             for(const {u,facing} of sameSide){
-              if(socket&&u[0]*socket.u[0]+u[1]*socket.u[1]<.96)continue;
               const parallel=Math.abs(u[0]*c+u[1]*s)>.7;
               const half=(parallel?w:h)/2,side=[-u[1],u[0]];
               const crosswise=Math.abs(c*barU[0]+s*barU[1])>.7;
@@ -3494,7 +3525,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
               const tableTilt=table&&columns!==preferColumns?6:0;
               const lean=Math.abs(angle),readability=lean*12+(lean>Math.PI/4+.025?23:0);
               const orientationCost=(stub&&!parallel?(wide?15:8):0)+readability+branchPenalty+tableTilt;
-              for(const clearance of gapSteps)for(const lateral of (stub?[0]:socket?[socket.lateral*ink]:[0,-7,7,-16,16])){
+              for(const clearance of gapSteps)for(const lateral of (stub?[0]:[0,-7,7,-16,16])){
                 const inset=clearance*ink;
                 if(stub&&clearance>15)continue;
                 if(!expanded&&count>0&&clearance>23)continue;
@@ -3514,11 +3545,12 @@ Microsoft TypeScript runtime helpers: Apache-2.0
        }
        return best;
       };
+      const fitLayout=(n,show)=>pin&&layout(n,show,true)||layout(n,show);
       const phase=[[.30,.045,1,2],[.50,.050,2,3],[.82,.085,3,Infinity]].find(([s,w])=>Math.abs(scale-s)<w);
       let best=null,layers=null;
       if(phase&&routes.length>phase[2]){
         const [mid,range,lo,hi]=phase,m=smooth((scale-mid+range)/(2*range));
-        const a=layout(lo,false),b=layout(hi,hi===Infinity);
+        const a=fitLayout(lo,false),b=fitLayout(hi,hi===Infinity);
         if(a&&b&&Math.abs(a.angle-b.angle)<.015&&a.axis[0]*b.axis[0]+a.axis[1]*b.axis[1]>.99){
           const mix=(p,q)=>p+(q-p)*m,base=m<.5?a:b;
           const w=mix(a.w,b.w),h=mix(a.h,b.h),x=mix(a.x,b.x),y=mix(a.y,b.y);
@@ -3530,7 +3562,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
           }
         }
         best??=m<.5?(a||b):(b||a);
-      }else best=layout(full?routes.length:cap,full);
+      }else best=fitLayout(full?routes.length:cap,full);
       // The close-by socket is a preference, not a visibility condition.
       // On a busy junction, search the surrounding free space in the same
       // reading orientation. Keep the number and attach a short leader.
@@ -3544,7 +3576,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         const reach=Math.min(174,Math.max(65,74*ink));
         const inside=(x,y)=>x+routeShiftX>=0&&x+routeShiftX<=width&&y+routeShiftY>=0&&y+routeShiftY<=height;
         for(const row of choices){
-          const rw=2*sidePad+widthOf(row),rh=rowH+3*ink,w=rw,h=rh;
+          const rw=2*sidePad+widthOf(row),rh=rowH+2*(sidePad-inset),w=rw,h=rh;
           const step=Math.max(3,Math.min(7,3.5*ink));
           const bx=w*Math.abs(c)+h*Math.abs(s)+3,by=w*Math.abs(s)+h*Math.abs(c)+3;
           for(let radius=step;radius<=reach&&!best;radius+=step){
@@ -3565,8 +3597,13 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       }
       if(!best)continue;
       const {x,y,box,angle,w,h,rows,table,capGap,axis,lateral,leader}=best,shape=new Path2D();
-      if(!measureOnly&&!leader&&!socket&&!stub)terminalSockets.set(key,{angle,u:axis,lateral:lateral/ink});
-      shape.roundRect(-w/2,-h/2,w,h,Math.min(7*ink,h/2));
+      // Persist projected map coordinates, not the last pixel offset.
+      if(!measureOnly&&(!terminalSeedActive||!pin)){
+        if(!pin||!best.pinned){
+          terminalPositions.set(key,{x:x/scale,y:y/scale,angle,near:full});
+        }else if(full)pin.near=true;
+      }
+      shape.roundRect(-w/2,-h/2,w,h,Math.min(frameRadius,h/2));
       const hit=new Path2D();hit.addPath(shape,new DOMMatrix().translate(x,y).rotate(angle*180/Math.PI));
       context.save();context.globalAlpha*=opacity;
       if(leader){
@@ -3601,9 +3638,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       const paintRows=({rows,rw,rh},alpha)=>{
        if(alpha<=.01)return;
        context.save();context.clip(shape);context.globalAlpha*=alpha;
-       const fit=Math.min(1,w/rw,h/rh);
-       const pitch=Math.max(rowH,(h/fit-3*ink)/rows.length);
-       context.scale(fit,fit);
+       const pitch=rowH;
        rows.forEach((row,j)=>{
         let a=-rw/2+sidePad;
         const cy=(j-(rows.length-1)/2)*pitch;
@@ -3612,7 +3647,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
           while(i<row.length&&row[i].c===c)a+=row[i++].w+gap;
           if(c&&!mono){
             context.fillStyle=tint(c,[255,255,255],c==='#f2b705'?.19:.105);
-            context.beginPath();context.roundRect(left,cy-rowH/2+ink,a-left-gap,rowH-2*ink,3*ink);context.fill();
+            context.beginPath();context.roundRect(left,cy-rowH/2+inset,a-left-gap,rowH-2*inset,chipRadius);context.fill();
           }
           let pos=left;
           for(const token of row.slice(start,i)){
@@ -3635,13 +3670,14 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       info.push({x,y,origin:[t.x,t.y],angle,box,hit,routes,ink,opacity,
         blend:layers?.map(([p,alpha])=>[p.rows.flat().map(c=>c.label).filter(Boolean),alpha]),
         labels:rows.flat().map(c=>c.label).filter(Boolean),orientationMark:orient,table,grid:rows.map(row=>row.map(c=>[c.label,c.w])),edge:t.edge,
-        kind:t.kind==='branch'||t.kind==='loop'?'branch':'cap',name:t.name,key:t.key,source:t,width:w,height:h,barAngle:long,barSpan,capGap,axis,lateral,relocated:Boolean(leader)});
+        kind:t.kind==='branch'||t.kind==='loop'?'branch':'cap',name:t.name,key:t.key,source:t,width:w,height:h,barAngle:long,barSpan,capGap,axis,lateral,relocated:Boolean(leader&&!best.pinned),pinned:Boolean(best.pinned),font});
     }
     context.restore();
     return info;
   }
 
   window.strokeLG=function(context,pad){
+    seedTerminalPositions();
     const perRoute=selected.size||el('lanes').checked;
     const tier=scale<.025?0:scale<.105?1:2;
     // A 3.17-unit grid should stay close to the former two-unit average pitch.
@@ -5221,7 +5257,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
     window.LG_ARROWS=visibleArrows;
     // The direction is measured on the ordered CityBus trace, not
     // inferred from the direction in which a graph edge was stored.
-    if(el('showArrows').checked&&routeArrows.edgeCount===E.length&&scale>=(selected.size?.055:.14)){
+    if(!terminalSeedActive&&el('showArrows').checked&&routeArrows.edgeCount===E.length&&scale>=(selected.size?.055:.14)){
       // Keep the newer street-by-street placement and spacing, independent of the glyph.
       const rise=unit*(1.05+.25*smooth((scale-.8)/1.7)),streets=[],step=selected.size?200:255;
       const badgeScale=markInk(1.10);
