@@ -3397,8 +3397,9 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       const sides=[barV,barV.map(a=>-a),barU,barU.map(a=>-a)]
         .map(u=>({u,facing:(hint[0]*u[0]+hint[1]*u[1])/len})).sort((a,b)=>b.facing-a.facing);
       const expand=smooth((scale-.44)/.39),wide=stub&&expand>.01&&routes.length>=4;
-      const widths=routes.length===1?[Math.max(15*ink,context.measureText(routes[0]).width+8*ink)]:(wide?(routes.length>=8?[172,144,114,88,66]:[118,96,78,66]):[66])
-        .map(w=>ink*(66+(w-66)*expand));
+      const widths=routes.length===1?[Math.max(15*ink,context.measureText(routes[0]).width+8*ink)]:
+        [...new Set([...(wide?(routes.length>=8?[172,144,114,88]:[118,96,78]):[])
+          .map(w=>ink*(66+(w-66)*expand)),...[66,51,39,29].map(w=>w*ink)])];
       const local=rect(t.x,t.y,455,455),near=tracks.filter(q=>overlaps(q.box,local));
       const adjacent=list.filter(b=>b!==t&&Math.abs(t.x-b.x)<230&&Math.abs(t.y-b.y)<230);
       const gapSteps=[3,4,5,6,7,8,9,10,12,14,16,19,22,26,31,37,44,52];
