@@ -1703,15 +1703,6 @@ Microsoft TypeScript runtime helpers: Apache-2.0
     commonSteps.push([e,id,width]);
   }
   for(const [e,id,w] of commonSteps)e.tf={...e.tf,[id]:[e.tf[id][0],w]};
-  // Rozybakiyeva: this chain of reserved family slots has only its
-  // east half occupied. Translate every colour by one whole slot, in
-  // the same direction on every block. Do not alter the road axis or
-  // squeeze the slots together at changes of lane width.
-  const rozySlots=new Map(E.filter(e=>(([150,151,200,307,309,422,423,427,493,494,579,728,1053].includes(e.corr)&&
-    e.ro.includes('77')&&e.pts.every(([x,y])=>x>71760&&x<72460&&y>36340&&y<45000))||
-    ([250,375].includes(e.corr)&&e.ro.includes('116')&&e.ro.includes('30')&&
-     e.pts.every(([x,y])=>x>72300&&x<72460&&y>44960&&y<46845))))
-    .map(e=>[e.i,e.pts.at(-1)[1]>e.pts[0][1]?-3.17:3.17]));
   const networks=new Map();
   function network(showAll){
     const key=window.LG_LEVEL+(showAll?'+':'')+(window.LG_EXTRA_TURNS===0?'-reviewed':'');
@@ -2030,6 +2021,86 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         p.direct=true;if(spare>.03)p.axisContinue=wide;
       }
       flatRuns.add(run);
+    }
+    // If a broad ribbon is fed by a right turn, its unbranched
+    // outside edge should meet the incoming narrow ribbon flush.
+    // Move the entire narrow approach, and check the other links,
+    // instead of painting a step over the corner.
+    for(const g of groups)if(g.theta<.024)for(const p of g.pairs){
+      if(p.secondary||!p.axisContinue||p.common.length!==1)continue;
+      const wide=p.axisContinue,small=wide==='a'?'b':'a';
+      const l=p['l'+small],m=p['l'+wide],k=p['k'+small],j=p['k'+wide];
+      if(l.routes.length!==2||m.routes.length<4)continue;
+      const feeds=(localGroups.get(g.n)||[]).filter(h=>h.theta>1.1&&h.theta<2.05)
+        .flatMap(h=>h.pairs.filter(q=>!q.secondary&&q.la.id===l.id&&(q.ka===j||q.kb===j)));
+      if(feeds.length!==1)continue;
+      const q=feeds[0],from=ends[q.ka===j?q.kb:q.ka].dir,d=ends[k].dir;
+      const facing=k&1?-1:1,side=Math.sign((from[0]*d[1]-from[1]*d[0])*facing);
+      const target=sign(k,j)*pos(m,j&1)-side*(m.w-l.w)/2;
+      const delta=target-pos(l,k&1);
+      if(!side||Math.abs(delta)<.03||Math.abs(delta)>1.2)continue;
+      const ran=(a,d)=>[...(components.get(a)||new Map([[a,1]]))].map(([b,flip],_,run)=>
+        [b,pos(b,0)+d*flip*run.find(([k])=>k===a)[1]]);
+      // Use the clearance in the two complete approaches together
+      // if placing the whole correction on one side is blocked.
+      for(const share of [1,0,.5,.625,.375,.75,.25]){
+        const edits=new Map(),right=-delta*sign(k,j)*(1-share);
+        for(const [a,o] of [...ran(l,delta*share),...ran(m,right)])
+          if(Math.abs(pos(a,0)-o)>.0001)edits.set(a,o);
+        const atEnd=(a,end)=>edits.get(a)??pos(a,end);
+        let clear=true;
+        // A width seam can absorb part of the translation. If the
+        // next ribbon is still outside that band, move its whole run
+        // by only the remainder, provided all other links fit.
+        for(const [a,o] of edits){
+          if(edits.size>24){clear=false;break;}
+          for(const end of [0,1]){
+            const port=2*a.edge+end;
+            const continuing=(localGroups.get(ends[port].node)||[]).filter(g=>g.theta<.035)
+              .flatMap(g=>g.pairs.filter(p=>!p.secondary&&
+                (p.ka===port&&p.la===a||p.kb===port&&p.lb===a)));
+            if(continuing.length!==1||continuing[0]===p)continue;
+            const h=continuing[0],[b,bk]=h.ka===port?[h.lb,h.kb]:[h.la,h.ka];
+            const flip=sign(port,bk),x=atEnd(b,bk&1),d=o*flip-x;
+            const spare=Math.max(0,Math.abs(a.w-b.w)/2-.01);
+            if(Math.abs(d)<=spare+.025||edits.has(b))continue;
+            for(const [m,v] of ran(b,d-Math.sign(d)*spare)){
+              if(edits.has(m)){if(Math.abs(edits.get(m)-v)>.05)clear=false;continue;}
+              edits.set(m,v);
+            }
+          }
+        }
+
+        for(const [a,o] of edits){
+          if(Math.abs(pos(a,0)-pos(a,1))>.05){clear=false;break;}
+          for(const b of lanes[a.edge]){
+            if(b===a||!Number.isFinite(b.w))continue;
+            const side=Math.sign(b.at-a.at),half=(b.w+a.w)/2;
+            const gap=Math.min(.62,Math.abs(b.at-a.at)-half);
+            if(!side||[0,1].some(e=>side*(atEnd(b,e)-o)<half+gap-.0001)){clear=false;break;}
+          }
+          if(!clear)break;
+          for(const end of [0,1]){
+            const port=2*a.edge+end;
+            for(const g of localGroups.get(ends[port].node)||[])if(g.theta<.10)
+              for(const h of g.pairs)if(h!==p&&!h.secondary&&(h.ka===port&&h.la===a||h.kb===port&&h.lb===a)){
+                const [b,bk]=h.ka===port?[h.lb,h.kb]:[h.la,h.ka];
+                if(Math.abs(o-sign(port,bk)*atEnd(b,bk&1))>Math.abs(a.w-b.w)/2+.06)
+                  clear=false;
+              }
+          }
+        }
+        if(!clear)continue;
+        for(const [a,o] of edits){const id=portId(a.edge,a);at.set(id,[o,o]);axisLocks.add(id);}
+        for(const g of groups)if(g.theta<.025)for(const h of g.pairs){
+          if(h===p||h.secondary||h.junction||!edits.has(h.la)&&!edits.has(h.lb))continue;
+          const spare=Math.abs(h.la.w-h.lb.w)/2;
+          if(spare<.035)continue;
+          if(Math.abs(pos(h.la,h.ka&1)-sign(h.ka,h.kb)*pos(h.lb,h.kb&1))>spare+.025)continue;
+          h.axisContinue=h.la.w>h.lb.w?'a':'b';h.direct=true;
+        }
+        break;
+      }
     }
     const out={turns,at,stepLocks,axisLocks};
     networks.set(key,out);
@@ -2363,16 +2434,23 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         return m;
       });
       const tracks=selected.size?null:(perRoute?e.tr:e.tf);
-      const wholeOffset=perRoute?0:(rozySlots.get(i)||0);
-      const easeFromJunction=wholeOffset&&e.corr===427&&e.nodes[0]===461;
       const lanes=o.its.map(it=>{
         const slot=tracks?.[it.id];
         const w=slot&&!perRoute?(street&&it.routes.length===1?.75:slot[1])*unit:wOf(it);
-        const offset=easeFromJunction?0:wholeOffset;
-        const oo=slot?(moved?.get(i+':'+it.id)||[slot[0],slot[0]]).map(v=>(v+offset)*unit):[offs[0].get(it.id),offs[1].get(it.id)];
+        const keepBlueEdge=slot&&!perRoute&&it.id==='f0'&&(
+          it.routes.includes('101')&&[200,307,309,422,423,493,494,579,728,1053].includes(e.corr)&&
+            e.pts.every(([x,y])=>x>72110&&x<72460&&y>41360&&y<45000)||
+          e.ro.includes('77')&&e.ro.includes('70')&&[150,151,427].includes(e.corr)&&
+            e.pts.every(([x,y])=>x>71920&&x<72210&&y>38740&&y<41400)||
+          it.routes.includes('116')&&it.routes.includes('30')&&[250,375].includes(e.corr)&&
+            e.pts.every(([x,y])=>x>72300&&x<72460&&y>44960&&y<46845));
+        const side=e.pts.at(-1)[1]>e.pts[0][1]?1:-1;
+        const edgePosition=side*(2.42+slot?.[1]/2);
+        const oo=slot?(keepBlueEdge?[edgePosition,edgePosition]:
+          moved?.get(i+':'+it.id)||[slot[0],slot[0]]).map(v=>v*unit):[offs[0].get(it.id),offs[1].get(it.id)];
         // A track shifted to meet a junction uses that end as its
         // anchor. It should not swerve half way along an otherwise straight block.
-        const base=(slot?.[0]+offset)*unit,change=oo.map(v=>Math.abs(v-base));
+        const base=slot?.[0]*unit,change=oo.map(v=>Math.abs(v-base));
         const lock=layout?.stepLocks.get(i+':'+it.id);
         const axisLocked=!!layout?.axisLocks.has(i+':'+it.id);
         const junction=lock===1&&nodeEnds.get(e.nodes[1]).length>2?1:
@@ -2383,22 +2461,6 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       });
       const ext=[0,1].map(end=>Math.max(...lanes.map(l=>Math.abs(l.o[end])+l.w/2)));
       let sp=foldTight((terminal?.straight.get(i)||e.pts).map(([x,y])=>[x*scale,y*scale]),Math.max(...ext)+rmin,unit);
-      if(easeFromJunction){
-        // Shift this whole street axis once, immediately beyond the
-        // fixed crossing. All ribbons keep their offsets to that axis.
-        const c=cumOf(sp),len=c.at(-1),start=Math.min(10*scale,len*.04);
-        const finish=Math.min(.86*len,start+Math.max(95*scale,Math.abs(wholeOffset*unit)*14));
-        const n=normals(sp),samples=c.map((s,j)=>({s,p:sp[j],n:n[j]}));
-        for(let j=1;j<24;j++){
-          const s=start+(finish-start)*j/24;
-          if(samples.some(p=>Math.abs(p.s-s)<.005))continue;
-          samples.push({s,...at(sp,c,s)});
-        }
-        sp=samples.sort((a,b)=>a.s-b.s).map(({s,p,n})=>{
-          const shift=unit*wholeOffset*smooth((s-start)/Math.max(.001,finish-start));
-          return [p[0]+n[0]*shift,p[1]+n[1]*shift];
-        });
-      }
       const cap=i===terminal?.westTail||i===terminal?.eastTail;
       if(i===terminal?.westTail){
         const chain=cumOf(sp),cut=Math.min(chain.at(-1)*.91,Math.max((terminal.back+23)*scale,terminal.back*scale+6*unit));
@@ -2652,7 +2714,12 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       const tip=k&1?l.line.at(-1):l.line[0],peer=p['p'+other];
       const normal=[-p.dA[1],p.dA[0]],spare=(l.w-p.w)/2;
       const across=(peer[0]-tip[0])*normal[0]+(peer[1]-tip[1])*normal[1];
-      if(spare<=0||Math.abs(across)>spare+.06)continue;
+      // The two real street tangents diverge slightly at Levitan.
+      // Keep the proven straight blue connector on the free edge
+      // even when the render fronts differ by a fraction of its width.
+      const nearLevitan=p.la.edge===417&&p.lb.edge===580&&p.common.includes('101');
+      const edgeTolerance=nearLevitan?Math.max(.06,.15*unit):.06;
+      if(spare<=0||Math.abs(across)>spare+edgeTolerance)continue;
       const shift=normal.map(v=>v*across);
       p['p'+end]=[tip[0]+shift[0],tip[1]+shift[1]];
       delete p['slide'+end];
