@@ -3020,7 +3020,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       const peers=declared&&g.lanes.some(l=>!part.some(k=>k.l===l)&&l.routes.length&&
         l.routes.every(r=>declared.has(r)&&!ends[port].links.some(link=>link.routes.has(r))));
       const endPlane=peers&&!stub?B.from(a.end?Math.max(g.F[0],L-g.F[1]):g.F[0]):null;
-      let best=null;const across={};
+      let best=null,exterior=null,blockedExterior=false;const across={};
       // How much the line loses on either side to meet its next piece exactly
       // where that begins.
       const meet=(k,head,side)=>{
@@ -3059,8 +3059,9 @@ Microsoft TypeScript runtime helpers: Apache-2.0
           return {its,lanes,edge:Math.max(...lanes.map(l=>l.o+l.w/2))};
         };
         const first=shape(spot),k=first.its[0];
-        const crossed=inside?0:first.its.reduce((n,k)=>n+first.lanes.filter(l=>l.id!==k.j.l.id&&l.o>k.u).length,0);
-        across[side]=crossed;
+        const obstructions=first.its.reduce((n,k)=>n+first.lanes.filter(l=>l.id!==k.j.l.id&&l.o>k.o).length,0);
+        const crossed=inside?0:obstructions;
+        across[side]=obstructions;
         const on=stub?[]:k.j.routes.filter(r=>a.through.has(r)),wOn=on.length&&famW(on.length);
         // What the line really gives up beside the piece (see the cuts).
         const [gives,bends]=on.length||k.whole||!k.loss?[k.loss,0]:meet(k,head,side);
@@ -3104,8 +3105,9 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         if(endPlane!==null)tip=endPlane;
         const n=B.normal(tip),fixed=TERM_SIDES.find(t=>a.routes.has(t.route)&&Math.hypot(a.place.x-t.x,a.place.y-t.y)<300),
           toward=fixed?(n[0]*fixed.to[0]+n[1]*fixed.to[1])*side>0?0:1e3:(n[0]*want[0]+n[1]*want[1])*side>0?0:.6;
+        let clearHere=false;
         for(let step=0;step<(endPlane===null?5:1);step++){
-          if(best&&step&&(!best.hit||100*crossed>best.cost))break;
+          if(step&&clearHere)break;
           const back=tip+head*(step%2?-1:1)*Math.ceil(step/2)*unit*7;
           if(step&&(back-head*need<lo||back-head*need>hi||(on.length&&(back+head*need<lo||back+head*need>hi))))continue;
           const branches=[];let bar,end,roomForInk=true;
@@ -3186,12 +3188,22 @@ Microsoft TypeScript runtime helpers: Apache-2.0
             const p=b.line[m],d=b.k.w/2+clearance-.01;
             if(others.some(o=>gap(p,o)<d))hit+=2;
           }
-          // Prefer the usable inner slot, otherwise keep the exterior search.
           if(inside&&hit)continue;
-          const cost=(inside?-2:0)+hit*(on.length?.5:1)+100*crossed+toward+step*1.5+(head===a.head?0:.3)+3*Math.min(1,bends/unit);
-          if(!best||cost<best.cost)best={cost,side,head,hit,branches,bar,end,stub,inside,crossed};
+          // Only use an inner slot if the exterior really is obstructed.
+          // Compare all sides and offsets before a positional preference can
+          // choose between equally unobstructed placements.
+          if(!inside&&(hit||crossed))blockedExterior=true;
+          const rank=inside?1:hit||crossed?2:0;
+          if(!hit)clearHere=true;
+          const cost=hit*(on.length?.5:1)+100*crossed+toward+step*1.5+(head===a.head?0:.3)+3*Math.min(1,bends/unit);
+          if(!best||rank<best.rank||rank===best.rank&&cost<best.cost)
+            best={rank,cost,side,head,hit,branches,bar,end,stub,inside,crossed};
+          if(!inside&&(!exterior||rank<exterior.rank||rank===exterior.rank&&cost<exterior.cost))
+            exterior={rank,cost,side,head,hit,branches,bar,end,stub,inside,crossed};
         }
       }
+      if(best?.inside&&!blockedExterior)best=exterior;
+      if(!best)continue;
       // The routes on the branch leave the line itself: it gets narrower up to
       // the point where they come back, or to the end of the block.
       const cuts=[],gone=[];
