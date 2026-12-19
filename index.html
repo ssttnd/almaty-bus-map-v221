@@ -1899,10 +1899,10 @@ Microsoft TypeScript runtime helpers: Apache-2.0
     // Move the shorter whole continuation if its neighbours leave room.
     // Otherwise keep the original axes and do not force an overlap.
     const settled=new Set();
-    for(const g of groups)if(g.theta<.025)for(const p of g.pairs){
+    for(let pass=0;pass<2;pass++)for(const g of groups)if(g.theta<.025)for(const p of g.pairs){
       const {la,lb,ka,kb}=p;
-      if(p.secondary||p.junction||!axisLocks.has(portId(la.edge,la))||
-         !axisLocks.has(portId(lb.edge,lb))||Math.abs(la.w-lb.w)<.05)continue;
+      const lockA=axisLocks.has(portId(la.edge,la)),lockB=axisLocks.has(portId(lb.edge,lb));
+      if(p.secondary||p.junction||!(lockA||lockB)||Math.abs(la.w-lb.w)<.05)continue;
       const sa=ka&1?-1:1,sb=kb&1?1:-1;
       const a=pos(la,ka&1)*sa,b=pos(lb,kb&1)*sb;
       const wide=la.w>lb.w?'a':'b',spare=Math.abs(la.w-lb.w)/2;
@@ -1914,11 +1914,11 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       if(turnsOff.length!==1)continue;
       const d=(b-a)-Math.sign(b-a)*spare;
       if(Math.abs(b-a)<=spare+.08||Math.abs(d)>2.4)continue;
-      const both=[[la,d*sa],[lb,-d*sb]].map(([l,delta])=>{
+      const both=[[la,d*sa,lockA],[lb,-d*sb,lockB]].map(([l,delta,locked])=>{
         const run=components.get(l)||new Map([[l,1]]);
         const length=E[l.edge].len;
-        return {l,run,delta,length};
-      }).sort((u,v)=>u.length-v.length);
+        return {l,run,delta,length,locked};
+      }).sort((u,v)=>Number(u.locked)-Number(v.locked)||u.length-v.length);
       for(const {l,run,delta} of both){
         const dir=run.get(l),edits=[];
         let safe=true;
