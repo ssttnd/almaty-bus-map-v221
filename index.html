@@ -686,6 +686,30 @@ main{--rail-x:max(14px,calc(env(safe-area-inset-left) + 8px));--rail-y:max(14px,
  #dock,#mapPanel,#badge.map-glass{border-color:CanvasText!important}
  #dock[data-lens],#mapPanel[data-lens],#badge.map-glass[data-lens]{backdrop-filter:none!important}
 }
+/* Graduated edge blur is below the glass and never receives pointer events. */
+.map-edge-blur{
+  position:absolute;z-index:1;pointer-events:none;left:0;
+  width:min(100%,calc(var(--rail-w) + 42px));
+  --fade-h:linear-gradient(90deg,#000 calc(100% - 43px),transparent);
+  mask-image:var(--fade-v);
+  mask-image:var(--fade-v),var(--fade-h);
+  mask-composite:intersect;
+  -webkit-backdrop-filter:blur(var(--blur));
+  backdrop-filter:blur(var(--blur));
+}
+.map-edge-blur.top{top:0;height:calc(var(--rail-y) + var(--dock-h) + 41px);--blur:4px;--fade-v:linear-gradient(#000 2%,#0009 36%,#0004 62%,transparent)}
+.map-edge-blur.top.near{height:calc(var(--rail-y) + var(--dock-h)*.72);--blur:9px;--fade-v:linear-gradient(#000d,#0004 48%,transparent)}
+.map-edge-blur.bottom{bottom:0;height:50px;width:min(100%,332px);--blur:3px;--fade-v:linear-gradient(0deg,#000b,#0005 43%,transparent)}
+.map-edge-blur.bottom.near{height:25px;--blur:6px;--fade-v:linear-gradient(0deg,#0008,transparent)}
+@media(max-width:680px){
+ .map-edge-blur.top{width:100%;--fade-h:linear-gradient(#000,#000)}
+}
+@media(prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active){
+ .map-edge-blur{display:none}
+}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+ .map-edge-blur{display:none}
+}
 </style>
 <main><nav id="dock" class="map-glass" aria-label="Управление картой">
   <span id="dockBubble" aria-hidden="true"></span>
@@ -701,6 +725,7 @@ main{--rail-x:max(14px,calc(env(safe-area-inset-left) + 8px));--rail-y:max(14px,
   <section id="details"></section>
 </aside><div id="stage"><canvas id="map" aria-label="Интерактивная карта маршрутов Алматы"></canvas>
 
+<div class="map-edge-blur top" aria-hidden="true"></div><div class="map-edge-blur top near" aria-hidden="true"></div><div class="map-edge-blur bottom" aria-hidden="true"></div><div class="map-edge-blur bottom near" aria-hidden="true"></div>
 <div id="hint"></div><div id="badge" class="map-glass" role="contentinfo" aria-label="Источники карты"><span id="baseStatus" role="status"></span><a href="https://www.openstreetmap.org/copyright">© OpenStreetMap</a> · <a href="https://openmaptiles.org/">© OpenMapTiles</a> · <a href="https://citybus.tha.kz/">CityBus</a> · <a href="https://github.com/ssttnd">ssttnd</a></div>
 </div></main>
 <script>
