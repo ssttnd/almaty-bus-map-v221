@@ -3273,9 +3273,13 @@ Microsoft TypeScript runtime helpers: Apache-2.0
   // Shields align to the terminal geometry and extend onto clear map space.
   // Busy terminal throats may use a wider shield where it fits.
   function terminalBadges(context,list,G,pad,lanes){
-    if(!el('showTerminalBadges').checked||scale<(selected.size?.12:.20))return [];
+    if(!el('showTerminalBadges').checked)return [];
+    // Match the direction arrows' scale curve. Fade out before labels become illegible.
+    const ink=.48+.52*smooth((scale-.14)/.64);
+    const opacity=selected.size?smooth((scale-.075)/.15):smooth((scale-.145)/.19);
+    if(opacity<=.006)return [];
     const full=scale>=.82,cap=scale<.30?1:scale<.50?2:3;
-    const font=full?10:9.5,rowH=full?14:13,sidePad=2.5,gap=1.6;
+    const font=10*ink,rowH=14*ink,sidePad=2.5*ink,gap=1.6*ink;
     const position=[0,1,2,3,4,5,6].map(i=>data.palette['f'+i]);
     const color=r=>colors[r]||'#54716b';
     const tint=(c,b,f)=>'rgb('+[1,3,5].map((i,k)=>Math.round(f*parseInt(c.slice(i,i+2),16)+(1-f)*b[k])).join(',')+')';
@@ -3317,7 +3321,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       const palette=[...groups.keys()].sort((a,b)=>position.indexOf(a)-position.indexOf(b));
       const priority=[];
       for(let i=0;i<routes.length;i++)for(const c of palette)if(groups.get(c)[i])priority.push(groups.get(c)[i]);
-      const cell=(label,c)=>({label,c,w:context.measureText(label).width+2});
+      const cell=(label,c)=>({label,c,w:context.measureText(label).width+2*ink});
       const g=t.edge!==undefined?G.get(t.edge):null,stub=t.kind==='stub';
       let ref=t.reference;
       if(g){
@@ -3335,8 +3339,9 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       const len=Math.hypot(...hint)||1;
       const sides=[barV,barV.map(a=>-a),barU,barU.map(a=>-a)]
         .map(u=>({u,facing:(hint[0]*u[0]+hint[1]*u[1])/len})).sort((a,b)=>b.facing-a.facing);
-      const wide=stub&&scale>=.68&&routes.length>=4;
-      const widths=wide?(routes.length>=8?[172,144,114,88,66]:[118,96,78,66]):[66];
+      const expand=smooth((scale-.44)/.39),wide=stub&&expand>.01&&routes.length>=4;
+      const widths=(wide?(routes.length>=8?[172,144,114,88,66]:[118,96,78,66]):[66])
+        .map(w=>ink*(66+(w-66)*expand));
       const local=rect(t.x,t.y,455,455),near=tracks.filter(q=>overlaps(q.box,local));
       const adjacent=list.filter(b=>b!==t&&Math.abs(t.x-b.x)<230&&Math.abs(t.y-b.y)<230);
       let best=null;
@@ -3368,7 +3373,7 @@ Microsoft TypeScript runtime helpers: Apache-2.0
         let count=full?routes.length:Math.min(cap,routes.length);
         build(count);
         while(!full&&rows.length>1&&count>1)build(--count);
-        const h=rowH*rows.length+3;
+        const h=rowH*rows.length+3*ink;
         for(const angle of angles){
           const c=Math.cos(angle),s=Math.sin(angle);
           for(const {u,facing} of sides){
@@ -3389,8 +3394,9 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       }
       if(!best)continue;
       const {x,y,box,angle,w,h,rows,capGap,axis,lateral}=best,shape=new Path2D();
-      shape.roundRect(-w/2,-h/2,w,h,Math.min(7,h/2));
+      shape.roundRect(-w/2,-h/2,w,h,Math.min(7*ink,h/2));
       const hit=new Path2D();hit.addPath(shape,new DOMMatrix().translate(x,y).rotate(angle*180/Math.PI));
+      context.save();context.globalAlpha*=opacity;
       if(capGap>6&&capGap<=24&&Math.abs(lateral)<.1){
         context.beginPath();context.moveTo(t.x+axis[0]*2,t.y+axis[1]*2);
         context.lineTo(t.x+axis[0]*(capGap-.6),t.y+axis[1]*(capGap-.6));
@@ -3400,26 +3406,27 @@ Microsoft TypeScript runtime helpers: Apache-2.0
       context.fillStyle='#fff';context.fill(shape);
       const mono=groups.size===1;
       context.strokeStyle=mono?tint(palette[0],[105,135,127],.75):'#81958c';
-      context.lineWidth=mono?.9:.8;context.stroke(shape);
+      context.lineWidth=(mono?.9:.8)*ink;context.stroke(shape);
       rows.forEach((row,j)=>{
         let a=-widthOf(row)/2;
-        const cy=-h/2+1.5+rowH*(j+.5);
+        const cy=-h/2+1.5*ink+rowH*(j+.5);
         for(let i=0;i<row.length;){
           const start=i,left=a,c=row[i].c;
           while(i<row.length&&row[i].c===c)a+=row[i++].w+gap;
           if(c&&!mono){
             context.fillStyle=tint(c,[255,255,255],c==='#f2b705'?.19:.105);
-            context.beginPath();context.roundRect(left,cy-rowH/2+1,a-left-gap,rowH-2,3);context.fill();
+            context.beginPath();context.roundRect(left,cy-rowH/2+ink,a-left-gap,rowH-2*ink,3*ink);context.fill();
           }
           let pos=left;
           for(const token of row.slice(start,i)){
             context.fillStyle=c?tint(c,[29,42,47],c==='#f2b705'?.35:.76):'#647a73';
-            context.fillText(token.label,pos+token.w/2,cy+.2);pos+=token.w+gap;
+            context.fillText(token.label,pos+token.w/2,cy+.2*ink);pos+=token.w+gap;
           }
         }
       });
       context.restore();
-      info.push({x,y,origin:[t.x,t.y],angle,box,hit,routes,
+      context.restore();
+      info.push({x,y,origin:[t.x,t.y],angle,box,hit,routes,ink,opacity,
         labels:rows.flat().map(c=>c.label),edge:t.edge,
         kind:t.kind==='branch'||t.kind==='loop'?'branch':'cap',name:t.name,key:t.key,width:w,barAngle:long,capGap});
     }
@@ -4984,9 +4991,9 @@ Microsoft TypeScript runtime helpers: Apache-2.0
     const badges=terminalBadges(context,terminalMarks,G,pad,lanePaths);
     terminalBars.forEach(([path,w])=>drawCap(path,w));
     window.LG_TERMS.badges=badges;
-    for(const b of badges)
+    for(const b of badges)if(b.opacity>=.20)
       drawnRibbons.push({path:b.hit,width:0,fill:true,routes:b.routes,kind:'Конечная'});
-    const terminalBoxes=badges.map(b=>b.box),arrowBoxes=terminalBoxes.slice(),visibleArrows=[];
+    const terminalBoxes=badges.filter(b=>b.opacity>=.17).map(b=>b.box),arrowBoxes=terminalBoxes.slice(),visibleArrows=[];
     window.LG_ARROWS=visibleArrows;
     // The direction is measured on the ordered CityBus trace, not
     // inferred from the direction in which a graph edge was stored.
