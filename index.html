@@ -5678,7 +5678,7 @@ function initSchematicRenderer(){
       const path=new Path2D(),runs=new Map();
       // A column has straight sides even where the digit count changes.
       for(const box of boxes){
-        const key=box.first+':'+box.last, prior=runs.get(key);
+        const key=columns?color:box.row+':'+box.first, prior=runs.get(key);
         if(columns&&prior&&prior.row+1===box.row){
           prior.x=Math.min(prior.x,box.x);prior.right=Math.max(prior.right,box.right);
           prior.bottom=box.bottom;prior.row=box.row;
@@ -5867,7 +5867,7 @@ const terminalLabs=new Map();
       for(let i=0;i<routes.length;i++)for(const c of palette)if(groups.get(c)[i])priority.push(groups.get(c)[i]);
       const mono=groups.size===1,sidePad=mono?2.65*ink:groupPad;
       const gap=(mono?4.5:1.6)*ink;
-      const gapAt=(a,b)=>!mono&&a.c&&a.c===b.c?.35*ink:gap;
+      const gapAt=(a,b)=>!mono&&(a.c||a.band)&&(a.c||a.band)===(b.c||b.band)?.35*ink:gap;
       const widthOf=row=>row.reduce((n,c,i)=>n+c.w+(i?gapAt(row[i-1],c):0),0);
       const monoOrientation=mono&&routes.every(label=>/^[0689]+$/.test(label));
       const cell=(label,c)=>{
@@ -6006,6 +6006,8 @@ const terminalLabs=new Map();
          if(new Set(pairs.flat()).size===4&&pairs.every(([a,b])=>compatibleTerminalBands(a,b)))
            plans.unshift({w:widths[0],index:-8,table:true,pairedRows:pairs});
        }
+       if(routes.length>=16&&palette.length>=4)
+         plans.unshift({w:widths[0],index:-14,table:true,balanced:true});
        for(const count of counts){
         const visible=new Set(priority.slice(0,count));
         const cells=palette.flatMap(c=>groups.get(c).filter(r=>visible.has(r)).map(r=>cell(r,c)));
@@ -6015,7 +6017,7 @@ const terminalLabs=new Map();
          const c=Math.cos(angle),s=Math.sin(angle),capAligned=Math.abs(c*barU[0]+s*barU[1])>.7;
          // Rows/columns are in badge coordinates, not the screen axes.
          // A ninety-degree placement change must also transpose the bands.
-         for(const {index,w:rowBudget,table,mix,halve,flatBand,pairedRows,oneRow,rowwise,reviewedRows} of plans){
+         for(const {index,w:rowBudget,table,mix,halve,flatBand,pairedRows,oneRow,rowwise,reviewedRows,balanced} of plans){
           if(rowwise&&!capAligned)continue;
           const columns=capAligned&&!zetkinPair&&!rowwise;
           const walk=columns?[c,s]:[-s,c];
@@ -6069,7 +6071,13 @@ const terminalLabs=new Map();
             const room=columns?max:Math.min(6,capCols);
             let compact=mix?pairTerminalBands(batches,room,short):batches;
             if(mix&&compact===batches)continue;
-            if(columns&&halve){
+            if(balanced){
+              if(!columns)continue;
+              compact=compact.flatMap(b=>{
+                const n=Math.ceil(b.length/4);
+                return Array.from({length:n},(_,i)=>b.slice(Math.ceil(i*b.length/n),Math.ceil((i+1)*b.length/n)));
+              });
+            }else if(columns&&halve){
               // One band much longer than the rest stands in two columns.
               const sizes=compact.map(b=>b.length).sort((a,b)=>b-a);
               if(sizes[0]<6||sizes[0]<(sizes[1]||0)+3)continue;
@@ -6082,7 +6090,7 @@ const terminalLabs=new Map();
               const n=Math.max(...compact.map(b=>b.length));
               const spans=compact.map(b=>Math.max(...b.map(token=>token.w)));
               for(let i=0;i<n;i++)rows.push(compact.map((b,j)=>b[i]?
-                {...b[i],w:spans[j]}:{label:'',w:spans[j],empty:true}));
+                {...b[i],w:spans[j]}:{label:'',w:spans[j],empty:true,band:b[0].c}));
             }else for(const batch of compact){
               for(let i=0;i<batch.length;i+=room)rows.push(batch.slice(i,i+room));
             }
@@ -6279,6 +6287,15 @@ const terminalLabs=new Map();
           a+=token.w;
         });
        });
+       if(table==='columns'){
+         for(const f of frames){
+           const peers=frames.filter(o=>o.c===f.c);
+           if(f.first!==f.last||!peers.some(o=>o.first!==o.last))continue;
+           const center=(Math.min(...peers.map(o=>o.x))+Math.max(...peers.map(o=>o.right)))/2;
+           const glyph=glyphs.find(g=>g.c===f.c&&Math.abs(g.cy-(f.y+f.bottom)/2)<.01);
+           if(glyph)glyph.tx=center;
+         }
+       }
        fillTerminalGroups(context,frames,chipRadius,chipTint,table==='columns');
        for(const {token,tx,cy,c} of glyphs){
          context.fillStyle=c?'#22293a':'#657185';
