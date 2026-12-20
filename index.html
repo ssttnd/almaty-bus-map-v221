@@ -1390,7 +1390,7 @@ function fit(active=false,city=false) {
   render();
 }
 const ZOOM_NEAR=.6, ZOOM_FAR=.27, ZOOM_SOFT=6;
-const MARK_WORLD_ZOOM=1.28;
+const MAP_LOCK=.35;
 function zoomFactor(s){
   const world=s/ZOOM_NEAR;
   if(s>=.84)return world;
@@ -1400,10 +1400,7 @@ function zoomFactor(s){
   return smooth+(world-smooth)*t*t*(3-2*t);
 }
 function stopSizeFactor(s){
-  const start=.88, end=MARK_WORLD_ZOOM, reference=(start+end)/2;
-  if(s>=end)return s/reference;
-  const into=Math.max(0,s-start);
-  return 1+into*into/(2*(end-start)*reference);
+  return Math.min(1,.4+.6*s/MAP_LOCK);
 }
 function ribbonLabels(context,candidates,offsetX,offsetY,pad,detail,arrowBoxes=[]) {
   if(detail.opacity<=.01) return;
@@ -1416,8 +1413,8 @@ function ribbonLabels(context,candidates,offsetX,offsetY,pad,detail,arrowBoxes=[
   for(const candidate of candidates.sort((a,b)=>b.width-a.width||b.length-a.length)) {
     if(placements>=maxLabels) break;
     const {x,y,length,routes,angle,color}=candidate;
-    const fontSize=Math.min(11,Math.floor(candidate.width-1));
-    if(fontSize<7) continue;
+    const fontSize=Math.min(11/layoutMagnification,candidate.width-1);
+    if(fontSize*layoutMagnification<7) continue;
     context.font='650 '+fontSize+'px system-ui';
     const col=Math.floor((x+offsetX)/cell),row=Math.floor((y+offsetY)/cell);
     if(x+offsetX< -pad||x+offsetX>width+pad||y+offsetY< -pad||y+offsetY>height+pad) continue;
@@ -1589,19 +1586,35 @@ function positionZoomInk(sprite){
   zoomInk.style.transform='translate3d('+x+'px,'+y+'px,0) scale('+f+')';
   zoomInk.hidden=false;zoomInk.style.display='block';
 }
+// Keep all transit geometry and hit paths in one reference frame.
+let layoutMagnification=1;
+function paintTransitLayer(context,margin){
+  const paint=routePaintRecorder(context),out=paint.surface;
+  const cameraScale=scale,screenWidth=width,screenHeight=height;
+  const factor=Math.max(1,cameraScale/MAP_LOCK);
+  out.save();
+  try{
+    layoutMagnification=factor;
+    scale=Math.min(MAP_LOCK,cameraScale);
+    width/=factor;height/=factor;
+    out.scale(factor,factor);
+    out.lineCap='round';out.lineJoin='round';
+    paintRoutes(out,margin/factor);
+    const stops=paintStops(out,margin/factor);
+    return {paths:drawnPaths,ribbons:drawnRibbons,stops,factor,ink:paint.finish()};
+  }finally{
+    out.restore();
+    scale=cameraScale;width=screenWidth;height=screenHeight;
+    layoutMagnification=1;
+  }
+}
 function cachedRoutes(){
   // Terminal cut-outs never erase the base map, including during live zoom.
   const pad=zoomTimer?Math.min(225,Math.max(110,Math.ceil(Math.max(width,height)*.15))):!highDensityTouch.matches&&ratio>1.35?Math.min(220,dragPadding()):dragPadding();
   const style=routeLayerKey();
   let view=zoomTimer&&liveRouteView(style);
   if(!view){
-    view=cachedView(routeViews,pad,style,(context,margin)=>{
-      const paint=routePaintRecorder(context),out=paint.surface;
-      out.lineCap='round';out.lineJoin='round';
-      paintRoutes(out,margin);
-      const stops=paintStops(out,margin);
-      return {paths:drawnPaths,ribbons:drawnRibbons,stops,ink:paint.finish()};
-    });
+    view=cachedView(routeViews,pad,style,paintTransitLayer);
     view.viewWidth=width;view.viewHeight=height;
   }
   drawnPaths=view.metadata.paths;
@@ -1610,7 +1623,7 @@ function cachedRoutes(){
   routeShiftX=width/2-cx*scale;
   routeShiftY=height/2-cy*scale;
   const p=routePlacement(view);
-  routePreviewScale=p.factor;
+  routePreviewScale=p.factor*view.metadata.factor;
   blitView(view.canvas,p.x,p.y,p.w,p.h);
 }
 function dot(x,y,r,fill,stroke,context=ctx) {
@@ -1668,10 +1681,10 @@ function stopPoint(stop,routes){
     near.sort((a,b)=>a.d-b.d);
     const [one]=near;
     const inside=!one||one.d<one.w/2+.5||one.d>40||near.some(o=>o.dx*one.dx+o.dy*one.dy<0);
-    if(inside)stopShift.delete(stop);else stopShift.set(stop,[one.dx,one.dy]);
+    if(inside)stopShift.delete(stop);else stopShift.set(stop,[one.dx/scale,one.dy/scale]);
   }
   const [dx,dy]=stopShift.get(stop)||[0,0];
-  return [x+dx,y+dy];
+  return [x+dx*scale,y+dy*scale];
 }
 function terminalItem(t,routes){
   return Object.assign([t.x,t.y,[...t.names].join(' / '),routes,'terminal'],{terminus:t});
@@ -1685,7 +1698,7 @@ function paintOriginalTermini(){
   visibleTermini=[];
   const alpha=terminalFade();
   if(!el('showTermini').checked||!alpha)return;
-  const occupied=new Set(),r=selected.size?6:scale<.055?3.4:4.8;
+  const occupied=new Set(),r=(selected.size?6:4.8)*Math.max(1,scale/MAP_LOCK);
   ctx.save();ctx.globalAlpha*=alpha;ctx.font='600 11px system-ui';
   for(const t of originalTermini.values()){
     const routes=[...t.byRoute.keys()].filter(r=>!selected.size||selected.has(r));
@@ -2253,7 +2266,7 @@ function hitRibbon(x,y){
   ctx.save();ctx.setTransform(1,0,0,1,0,0);
   const match=drawnRibbons.findLast(r=>{
     if(r.fill)return ctx.isPointInPath(r.path,(x-routeShiftX)/routePreviewScale,(y-routeShiftY)/routePreviewScale);
-    ctx.lineWidth=Math.max(r.width,4);
+    ctx.lineWidth=Math.max(r.width,4/routePreviewScale);
     return ctx.isPointInStroke(r.path,(x-routeShiftX)/routePreviewScale,(y-routeShiftY)/routePreviewScale);
   });
   ctx.restore();return match;
@@ -4899,14 +4912,8 @@ Microsoft TypeScript runtime helpers: Apache-2.0
   // Busy terminal throats may use a wider shield where it fits.
   const terminalAngles=new Map();
   // Keep reading direction stable; attach each badge to its cap.
-  function markInk(atReference){
-    const perMetre=atReference/1.45;
-    if(scale>=MARK_WORLD_ZOOM)return perMetre*scale;
-    const far=.55;
-    if(scale<=far)return .48+.34*smooth((scale-.14)/.41);
-    const t=(scale-far)/(MARK_WORLD_ZOOM-far);
-    const size=perMetre*MARK_WORLD_ZOOM,slope=perMetre*(MARK_WORLD_ZOOM-far);
-    return .82+(size-.82)*smooth(t)+slope*t*t*(t-1);
+  function markInk(){
+    return .48+.34*smooth((scale-.14)/.41);
   }
   function fillTerminalGroups(context,frames,radius,tinted){
     const groups=new Map();
@@ -5028,7 +5035,7 @@ const terminalLabs=new Map();
   function terminalBadges(context,list,G,pad,lanes,measureOnly=false){
     if(!el('showTerminalBadges').checked)return [];
     // Match the direction arrows' scale curve. Fade out before labels become illegible.
-    const ink=markInk(1.38);
+    const ink=markInk();
     const opacity=terminalFade();
     if(!opacity)return [];
     const typeBoost=smooth((scale-.48)/.55),font=(10+.9*typeBoost)*ink,rowH=(14+typeBoost)*ink,sidePad=4*ink,gap=1.6*ink;
@@ -6946,7 +6953,7 @@ const terminalLabs=new Map();
     if(termAlpha&&el('showArrows').checked&&routeArrows.edgeCount===E.length){
       // Keep the newer street-by-street placement and spacing, independent of the glyph.
       const rise=unit*(1.05+.25*smooth((scale-.8)/1.7)),streets=[],step=selected.size?200:255;
-      const badgeScale=markInk(1.10);
+      const badgeScale=markInk();
       for(const [i,g] of G){
         const row=routeArrows.byEdge[i];
         if(!row||!visSet.has(i)||terminal?.streets.has(i))continue;
