@@ -7637,16 +7637,17 @@ const terminalLabs=new Map();
         const draw=(to,list)=>{for(const [name,v] of list)to[name](...v);return to;};
         // Overlap the colour only. Extending white outlines into the
         // adjoining lane produces hairline breaks at every seam.
-        const ink=new Path2D();
+        const laps=[];
         for(const [q,d,sign] of [[a,p.dA,-1],[b,p.dB,1]]){
           // A lane thinner than a pixel is translucent: painting it twice
           // would leave a dark tick at every seam.
           const lap=Math.max(0,Math.min(1,(p.w-1.2)/1.2));
+          const ink=new Path2D();laps.push(ink);
           if(!lap)continue;
           ink.moveTo(q[0]+sign*d[0]*.8*lap,q[1]+sign*d[1]*.8*lap);
           ink.lineTo(q[0]-sign*d[0]*2.5*lap,q[1]-sign*d[1]*2.5*lap);
         }
-        p.lap=ink;p.ops=ops;
+        p.lap=laps;p.ops=ops;
         p.path=draw(new Path2D(),ops);
         if(!perRoute){
           p.key=[p.ka,p.kb,p.la.id].join('/');
@@ -7793,15 +7794,85 @@ const terminalLabs=new Map();
     // Keep thin streets legible on the city overview without moving lanes.
     const floor=transitDetailOpacity()?0:(selected.size?1.35:1.0);
     const strokeWidth=w=>Math.max(w,floor);
+    // A link is painted once more to lie on top at its crossing: white edge,
+    // then ink. Both used to end on the same soft plane, and what the white
+    // took there the ink gave back only in part: a hairline at every seam.
+    // So the second coat follows the whole line, a little way into its lanes,
+    // and is cut off between pixels: each is repainted in full or not at all.
+    const grid=context.getTransform();
+    const secondCoat=p=>{
+      if(p.coat!==undefined)return p.coat;
+      if(!p.whole?.next.some(Boolean))return p.coat=null;
+      const own=points(p.ops),tails=p.whole.next.map(next=>{
+        if(!next)return [];
+        const line=next[1]?next[0].points.slice().reverse():next[0].points,tail=[];
+        for(let i=1,left=4;i<line.length&&left>0;i++){
+          const [a,b]=line[i-1],dx=line[i][0]-a,dy=line[i][1]-b,d=Math.hypot(dx,dy);
+          if(d<.001)continue;
+          const t=Math.min(1,left/d);tail.push([a+dx*t,b+dy*t]);left-=d;
+        }
+        return tail;
+      });
+      const path=new Path2D(),line=[...tails[0].slice().reverse(),...own,...tails[1]];
+      path.moveTo(...line[0]);for(const q of line.slice(1))path.lineTo(...q);
+      const k=grid.a,half=(strokeWidth(p.w)+casing)/2+2;
+      const reach=Math.hypot(own.at(-1)[0]-own[0][0],own.at(-1)[1]-own[0][1]);
+      // Only as large as the link itself: a clip costs by its area.
+      const xs=line.map(q=>q[0]),ys=line.map(q=>q[1]);
+      const low=[Math.floor((Math.min(...xs)-half)*k+grid.e),Math.floor((Math.min(...ys)-half)*k+grid.f)];
+      const high=[Math.ceil((Math.max(...xs)+half)*k+grid.e),Math.ceil((Math.max(...ys)+half)*k+grid.f)];
+      const frame=()=>{const cut=new Path2D();cut.rect((low[0]-grid.e)/k,(low[1]-grid.f)/k,(high[0]-low[0])/k,(high[1]-low[1])/k);return cut;};
+      const shared=reach>2*half+14?frame():null;
+      const cuts=tails.flatMap((tail,side)=>{
+        if(!tail.length)return [];
+        const q=side?own.at(-1):own[0],d=Math.hypot(tail[0][0]-q[0],tail[0][1]-q[1]);
+        if(d<.001)return [];
+        // The strip behind the seam, as whole pixels.
+        const u=(tail[0][0]-q[0])/d,v=(tail[0][1]-q[1])/d,cut=shared||frame();
+        const corners=[[0,-half],[0,half],[7,half],[7,-half]].map(([s,t])=>[(q[0]+u*s-v*t)*k+grid.e,(q[1]+v*s+u*t)*k+grid.f]);
+        const ys=corners.map(c=>c[1]);
+        for(let y=Math.ceil(Math.min(...ys)-.5);y+.5<Math.max(...ys);y++){
+          const xs=[];
+          corners.forEach(([a,b],i)=>{
+            const [c,e]=corners[(i+1)%4];
+            if((b>y+.5)!==(e>y+.5))xs.push(a+(c-a)*(y+.5-b)/(e-b));
+          });
+          if(y<low[1]||y>=high[1])continue;
+          const from=Math.max(low[0],Math.ceil(Math.min(...xs)-.5)),to=Math.min(high[0],Math.ceil(Math.max(...xs)-.5));
+          if(to>from)cut.rect((from-grid.e)/k,(y-grid.f)/k,(to-from)/k,1/k);
+        }
+        return [cut];
+      });
+      return p.coat={path,cuts:[...new Set(cuts)],length:cumOf(line).at(-1)};
+    };
+    const strokeLink=(p,white)=>{
+      const coat=secondCoat(p);
+      if(!coat){
+        inner(p,...(white?[1,1]:[0,0]));context.stroke(p.path);context.setLineDash([]);return;
+      }
+      const [from,to]=p.whole.next.map(next=>white&&!next?1:0);
+      context.save();
+      for(const cut of coat.cuts)context.clip(cut,'evenodd');
+      if(coat.length>6&&(from||to))context.setLineDash([0,from,coat.length-from-to,1e5]);
+      context.stroke(coat.path);context.restore();
+    };
     const paint=(paths,gap,merge,shoulders=[])=>{
       const knockout=merge?.mask;
       if(knockout){context.save();context.clip(knockout,'evenodd');}
       context.strokeStyle='#fff';
+      if(paths.length===1&&!knockout&&!merge?.body&&!shoulders.length&&paths[0].lap&&paths[0].w>=1.2&&secondCoat(paths[0])&&paths[0].whole.next.every(Boolean)){
+        const [p]=paths,coat=p.coat;
+        context.save();
+        for(const cut of coat.cuts)context.clip(cut,'evenodd');
+        context.lineWidth=strokeWidth(p.w)+gap;context.stroke(coat.path);
+        context.strokeStyle=p.color;context.lineWidth=strokeWidth(p.w);context.stroke(coat.path);
+        context.restore();return;
+      }
       for(const p of paths){
         // The white edge of a link starts a pixel inside it, or it would eat
         // into the soft end of the lane that the link continues.
-        if(p.lap)inner(p,1,1);
-        context.lineWidth=strokeWidth(p.w)+gap;context.stroke(p.path);
+        context.lineWidth=strokeWidth(p.w)+gap;
+        if(p.lap)strokeLink(p,true);else context.stroke(p.path);
       }
       context.setLineDash([]);
       context.lineWidth=gap;
@@ -7810,11 +7881,10 @@ const terminalLabs=new Map();
       if(merge?.body){context.fillStyle=merge.color;context.fill(merge.body,'evenodd');}
       for(const p of paths){
         context.strokeStyle=p.color;context.lineWidth=strokeWidth(p.w);
-        if(p.lap)inner(p,...(p.ends||[0,0]));
-        context.stroke(p.path);context.setLineDash([]);
+        if(p.lap)strokeLink(p);else context.stroke(p.path);
         // The overlap stays off the soft edge pixels: painted twice they
         // stick out as a bump at the seam.
-        if(p.lap){context.lineWidth=Math.max(p.w-2,p.w*.5);context.stroke(p.lap);}
+        if(p.lap){context.lineWidth=Math.max(p.w-2,p.w*.5);p.lap.forEach((lap,side)=>{if(!p.whole?.next[side])context.stroke(lap);});}
       }
       for(const shoulder of shoulders){context.fillStyle=shoulder.color;context.fill(shoulder.body);}
     };
@@ -7929,7 +7999,7 @@ const terminalLabs=new Map();
         link.next[side]=[piece,end];piece.next[end]=[link,side];
       });
       p.joined=!!(link.next[0]||link.next[1]);
-      p.ends=link.next.map(v=>v?1:0);
+      p.whole=link;
       if(p.joined){link.points=points(p.ops);pieces.push(link);}
     }
     const strokes=new Map(),seen=new Set();
@@ -8204,7 +8274,7 @@ const terminalLabs=new Map();
       if(again.length||shoulders.length)paint(again,casing,sameInkMask(layer,again,shoulders,history),shoulders);
       history.push({color,paths:again,shoulders});
       for(const p of layer.items)for(const e of ['a','b']){
-        if(p.w<1.2||!p.ops)continue;
+        if(p.w<1.2||!p.ops||p.whole?.next[e==='a'?0:1])continue;
         const q=p['p'+e],l=p['l'+e],k=p['k'+e],tip=k&1?l.line.at(-1):l.line[0];
         const [dx,dy]=endDir(p,e),delta=[q[0]-tip[0],q[1]-tip[1]];
         // Join the ink through both butt caps at full width. Only bridge
@@ -8224,9 +8294,9 @@ const terminalLabs=new Map();
           left-=len;from=b;if(left<=0)break;
         }
         if(p.direct&&left>reach-.01)seam.lineTo(q[0]+dx*reach,q[1]+dy*reach);
-        // A hair narrower than the line: its soft edge painted twice left a
-        // dark tick on the line at every junction.
-        context.strokeStyle=p.color;context.lineWidth=Math.max(strokeWidth(p.w)-.5,p.w*.5);
+        // Half a screen pixel narrower than the line: its soft edge painted
+        // twice left a dark tick, a wider margin opens a slit when zoomed in.
+        context.strokeStyle=p.color;context.lineWidth=Math.max(strokeWidth(p.w)-.5/grid.a,p.w*.5);
         context.stroke(seam);
       }
       for(const p of layer.items)for(const w of wedges.get(p)||[]){
