@@ -907,7 +907,7 @@ function paintLocalBase(out,pad=0){
 // top of anything. They are not pinned to the map: every view picks the spots
 // that are free. Side streets lose their names first on the way out.
 const STREET_NAMES=[ // px, full from this scale
-  ['600 11px',.075],['500 10px',.17],['500 9.5px',.4]
+  ['600 11px',.05],['500 10px',.08],['500 9.5px',.3]
 ];
 const STREET_INK='#a09f99',streetWidths=new Map();
 let streetSpots,nameGrid;
@@ -1062,7 +1062,7 @@ function layStreetNames(W,H,drawLines,details,tier,placed,M){
     if(!was||q.dist<was.q.dist-5||Math.abs(q.dist-was.q.dist)<=5&&q.level<was.q.level)pieces.set(key,{q,seg,X,Y});
   }
   const order=[...pieces.values()].sort((a,b)=>a.q.level-b.q.level||b.seg.len-a.seg.len);
-  const apart=600;
+  const apart=400;
   for(const {q,seg,X,Y} of order){
     const [half,tall]=sizeOf(q);
     // "Above" is the side of the tops of the letters, whatever the tilt.
@@ -1187,7 +1187,7 @@ function paintStreetNames(out,pad=0){
     if(t-f.t0<NAME_FADE)moving=true;
     else if(!f.to){tierFades.delete(tier);continue;}
     if(step<.01)continue;
-    const ref=NAME_TIERS[tier],grow=scale/ref,apart=600/ref,seen=new Map();
+    const ref=NAME_TIERS[tier],grow=scale/ref,apart=400/ref,seen=new Map();
     for(const [i,j] of tilesOf(tier)){
       const placed=nameTiles.get(vectorKey()+'|'+tier+'|'+i+'|'+j);
       if(!placed)continue;
