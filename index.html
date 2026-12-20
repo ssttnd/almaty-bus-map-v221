@@ -2205,7 +2205,7 @@ function stopOnLanes(candidates,edges,matching,x,y,tx,ty,turned=[]){
   // mark takes its place on the street the line comes by.
   const serving=route=>[...candidates].filter(edge=>(edges.get(edge)||[]).some(l=>l.routes.includes(route)));
   const last=[...new Set(matching.filter(route=>!turned.includes(route)).map(serving).filter(list=>list.length===1).flat())];
-  const home=candidates.size>1&&last.length===1&&matching.every(route=>serving(route).includes(last[0]))&&last[0];
+  const home=candidates.size>1&&last.length===1&&matching.filter(route=>!turned.includes(route)&&serving(route).length===1).length===1&&matching.every(route=>serving(route).includes(last[0]))&&last[0];
   for(const edge of home!==false?[home]:candidates)for(const lane of mine(edges.get(edge)||[])){
     if(stationCrossing(lane,x,y,tx,ty))found=true;
     const at=lane.line.map(([a,b])=>(a-x)*tx+(b-y)*ty),low=Math.min(...at),high=Math.max(...at);
@@ -2231,6 +2231,33 @@ function stubbed(station,routes){
   const [x,y]=station.mark[9]||station.mark;
   const beside=(window.LG_TERMS?.blocks||[]).filter(b=>!b.diamond&&b.roots?.some(([a,c])=>Math.hypot(a-x,c-y)<190));
   return routes.filter(r=>beside.some(b=>b.routes.includes(r)));
+}
+// A line that has turned off into its stub, or stopped at its bar, is not there
+// any more: its sign names those services, and the mark keeps dots only for
+// the lines really drawn under it.
+function dropPhantoms(station,matching,crossings,x,y,nx,ny){
+  if(!station||crossings.length<2)return;
+  const gone=new Set(stubbed(station,matching));
+  // Some ends carry no sign of their own.
+  for(const [edge,end,route] of data.lg.unmarkedTurnbacks||[]){
+    const line=data.lg.edges[edge]?.[0];
+    if(line&&matching.includes(route)&&Math.hypot(line.at(end?-2:0)-x/scale,line.at(end?-1:1)-y/scale)<190)gone.add(route);
+  }
+  if(!gone.size)return;
+  const voids=(window.LG_TERMS?.blocks||[]).flatMap(b=>b.voids||[]);
+  const inside=(poly,a,b)=>poly.reduce((odd,[c,d],i)=>{
+    const [e,f]=poly.at(i-1);
+    return (d>b)!==(f>b)&&a<(e-c)*(b-d)/(f-d)+c?!odd:odd;
+  },false);
+  const drawn=cross=>{
+    const a=x+nx*cross.offset,b=y+ny*cross.offset;
+    if(voids.some(v=>v.color===cross.color&&inside(v.poly,a,b)))return false;
+    const under=line=>line.length>1&&nearestOn(line.flat(),a,b)[2]<2;
+    return (window.LG_LANEPATHS||[]).some(l=>l.color===cross.color&&under(l.line))||
+      (window.LG_LINKPATHS||[]).some(l=>l.ops&&l.color===cross.color&&under(l.line??=window.LG_POINTS(l.ops)));
+  };
+  const left=crossings.filter(c=>!c.routes||c.routes.some(r=>matching.includes(r)&&!gone.has(r))||drawn(c));
+  if(left.length&&left.length<crossings.length)crossings.splice(0,crossings.length,...left);
 }
 // A hollow dot: two opposite platforms share the mark, the bus skips one of them.
 function oneSided(station,routes){
@@ -2491,6 +2518,7 @@ function paintStopCapsule(context,stop,x,y,pad,edges,matching,step){
     widest=Math.max(widest,width);low=Math.min(low,offset-width/2);high=Math.max(high,offset+width/2);
     crossings.push(cross);
   }
+  dropPhantoms(station,matching,crossings,worldX,worldY,nx,ny);
   // At the Adem terminal spur the number plaque already identifies 136.
   // Do not leave a detached purple dot next to the through-route capsule.
   if(!selected.size&&station?.mark[2]==='ТЦ "Адем-1"'&&
@@ -2540,26 +2568,31 @@ function paintStopCapsule(context,stop,x,y,pad,edges,matching,step){
   // At the usual setback the mark may still lie on a line that turns or crosses
   // there. Such a stop stands a little further back.
   if(station&&!pin&&!station.capAligned&&(station.tx||station.ty)&&edges&&(searching||!steps.has(stepKey))){
-    const blocked=crossedBy(worldX+nx*mid,worldY+ny*mid,nx,ny,span-r,r,tx,ty);
+    // Where several services end, their stub or bar is in the way like any other
+    // line: the mark stands beside it, for the services that run on.
+    const ends=(window.LG_TERMS?.blocks||[]).filter(b=>!b.diamond&&b.routes.length>1);
+    const onStub=(far,reach)=>ends.some(b=>b.roots?.some(([a,c])=>{
+      const u=a-worldX/scale,v=c-worldY/scale;
+      return Math.abs(v*tx-u*ty)<70&&Math.abs(u*tx+v*ty-far)<reach;
+    }));
+    const blocked=crossedBy(worldX+nx*mid,worldY+ny*mid,nx,ny,span-r,r,tx,ty)||onStub(0,2.55*ink/scale+4);
     if(searching&&blocked)return null;
     // Services whose line passes by somewhere else.
-    const aside=station.junctionEnd===undefined?stubbed(station,matching):[];
-    const missing=station.junctionEnd===undefined&&crossings.length?matching.filter(r=>!aside.includes(r)&&!crossings.some(c=>c.routes?.includes(r)||c.color===lineInk(r))).length:0;
+    const aside=stubbed(station,matching);
+    // Beside a junction some lanes of the street itself may begin later.
+    const beyond=station.junctionEnd===undefined?null:new Set((edges.get(station.junctionEdge)||[]).flatMap(l=>l.routes));
+    const missing=crossings.length?matching.filter(r=>(!beyond||beyond.has(r))&&!aside.includes(r)&&!crossings.some(c=>c.routes?.includes(r)||c.color===lineInk(r))).length:0;
     if(searching&&missing)return {missing};
     if(!searching){
       let clear=0;
       const ways=station.junctionEnd===undefined?[1,-1]:[1];
       let left=blocked?Infinity:missing;
-      const shut=new Set();let kept=0;
-      if(left)for(let more=6;more<=(blocked?72:96)&&left;more+=6)for(const way of ways){
+      const shut=new Set(),stuck=onStub(0,2.55*ink/scale+9);let kept=0;
+      if(left)for(let more=6;more<=(station.junctionEnd!==undefined&&blocked?150:blocked?72:96)&&left;more+=6)for(const way of ways){
         if(shut.has(way))continue;
-        // The branches of a stub are in the way like any other line: the mark
-        // stays on its own side of them, as far from the junction as it can.
+        // It stays on its own side of a stub, as far from the junction as it can.
         const reach=2.55*ink/scale+9,far=more*way*(station.junctionEnd===undefined?1:Math.sign((station.mark[9][0]-data.lg.edges[station.junctionEdge][0].at(station.junctionEnd?-2:0))*station.tx+(station.mark[9][1]-data.lg.edges[station.junctionEdge][0].at(station.junctionEnd?-1:1))*station.ty)||1);
-        if((window.LG_TERMS?.blocks||[]).some(b=>!b.diamond&&b.roots?.length>1&&b.roots.some(([a,c])=>{
-          const u=a-worldX/scale,v=c-worldY/scale,along=u*tx+v*ty;
-          return Math.abs(v*tx-u*ty)<70&&Math.abs(along-far)<reach;
-        }))){shut.add(way);if(left===Infinity)kept=(more-6)*way;continue;}
+        if(!stuck&&onStub(far,reach)){shut.add(way);if(left===Infinity)kept=(more-6)*way;continue;}
         const there=paintStopCapsule(stopProbe,...asked,0,edges,matching,more*way);
         if(there&&(there.missing||0)<left){left=there.missing||0;clear=more*way;}
       }
@@ -2633,7 +2666,11 @@ const sayalyWestCap=(t,z)=>!t.branches.length&&t.bars.length&&sayalyWestRoutes(t
   Math.hypot(t.x/z-sayalyWest[0],t.y/z-sayalyWest[1])<32;
 const terminusRoots=(t,scale)=>(t.branches.length?t.branches.map(b=>b.line[0]):[[t.x,t.y]]).map(p=>p.map(v=>v/scale));
 function diamondTermini(termini,scale){
-  const placed=new Map(),inline=new Set(),lanes=[...capsuleLanes().values()].flat();
+  const capped=t=>adaptiveStations().some(s=>s.station?.capAligned&&Math.hypot(s[0]-t.x/scale,s[1]-t.y/scale)<40);
+  // Several services end here and nobody runs on: that is a plain bar.
+  const everyoneEnds=t=>t.routes.length>1&&!t.branches.length&&adaptiveStations().some(s=>s.station&&
+    Math.hypot(s[0]-t.x/scale,s[1]-t.y/scale)<110&&s[3].some(r=>t.routes.includes(r))&&s[3].every(r=>t.routes.includes(r)));
+  const ending=termini,placed=new Map(),inline=new Set(),lanes=[...capsuleLanes().values()].flat();
   // A bar across a line that runs on is such a terminus too; a bar that closes
   // the line stays a bar.
   const isAshimova=t=>t.routes.length===1&&t.routes[0]==='Т19'&&
@@ -2648,6 +2685,7 @@ function diamondTermini(termini,scale){
     if(sayalyWestCap(t,scale)||t.routes.length===1&&joinedCorners.some(([r,x,y])=>
       t.routes[0]===r&&Math.hypot(t.x/scale-x,t.y/scale-y)<75))return false;
     if(isAshimova(t)||isNurkent(t))return true;
+    if(everyoneEnds(t))return false;
     // A stub that turns off the street to its badge stays a stub.
     if(t.kind==='stub')return false;
     if(t.branches.length)return true;
@@ -2657,9 +2695,11 @@ function diamondTermini(termini,scale){
     const u=(b-d)/length,v=(c-a)/length,own=lanes.filter(l=>l.routes.some(r=>t.routes.includes(r))).map(l=>l.line.flat());
     for(const l of window.LG_LINKPATHS||[])if(l.ops&&(l.common||l.routes)?.some(r=>t.routes.includes(r)))own.push((l.line??=window.LG_POINTS(l.ops)).flat());
     if([-1,1].every(side=>own.some(l=>nearestOn(l,t.x+side*u*28*scale,t.y+side*v*28*scale)[2]<6*scale+1)))return true;
+    // Where several services end together they keep their bar; the stop of
+    // those that run on stands beside it, unless it is meant to close them.
     // A short cap also belongs in a shared stop if its own boarding
     // platform and its own rendered ribbon prove the match below.
-    if(el('showStops').checked&&!selected.size&&(t.kind==='cap'||t.kind==='bar')&&t.routes.length<=4){
+    if(el('showStops').checked&&!selected.size&&(t.kind==='cap'||t.kind==='bar')&&(t.routes.length===1||t.routes.length<=4&&capped(t))){
       inline.add(t);return true;
     }
     return false;
@@ -2668,7 +2708,8 @@ function diamondTermini(termini,scale){
   const before=window.LG_TERMS;
   window.LG_TERMS={blocks:termini.map(t=>({diamond:true,routes:t.routes,opacity:1,roots:terminusRoots(t,scale)})),badges:[]};
   const items=stationsBesideStubs(adaptiveStations());
-  window.LG_TERMS=before;
+  window.LG_TERMS={blocks:ending.filter(t=>!termini.includes(t)&&(t.branches||t.bars)).map(t=>(
+    {kind:t.kind,routes:t.routes,opacity:1,roots:terminusRoots(t,scale),voids:(t.cuts||[]).filter(c=>!c.edge).map(c=>({poly:c.poly,color:c.lane.color}))})),badges:[]};
   const edges=capsuleLanes(),drawn=new Map();
   const capsule=item=>{
     if(!drawn.has(item)){
@@ -5689,7 +5730,8 @@ function initSchematicRenderer(){
             const leaves=r=>j.routes.includes(r)&&(back?a.through.has(r):!ends[k0].links.some(x=>x.routes.has(r)));
             const rest=j.l.routes.filter(r=>!leaves(r)||j.past?.has(r)),goes=rest.length===j.l.routes.length;
             // nothing runs on here at all: the line turns off as a whole
-            const whole=!rest.length&&!j.joined;
+            // The same colour beyond the junction it came by does not carry it on.
+            const whole=!rest.length&&!(j.joined&&(!stub||a.end===(way>0?1:0)));
             const loss=whole?j.l.w:rest.length&&!goes?j.l.w-famW(rest.length):0;
             return {j,w,way,u:side*t0,o:side*o,rest,goes,loss,whole};
           // The outer line turns in first, seen from where it comes: those
@@ -5858,7 +5900,10 @@ function initSchematicRenderer(){
                 edge.push(P(s+way*dir*h,side*depth));sides.push(edge);
               }
               const sunk=Math.min(k.j.l.w*.5,unit*.5);
-              branches.push({line,clear:1,k,from:k.whole?s-way*(h+turn-.5):s,dir:way,curve:unit*6,sides,
+              // Crossed lines do not glint through between two neighbours.
+              const last=branches.at(-1),base=last&&Math.max(e0,last.k.o+last.k.j.l.w/2)+casing/2;
+              const gap=last&&base<depth?[[at,base],[at,depth],[at-head*unit*1.15,depth],[at-head*unit*1.15,base]].map(([a,b])=>P(a,side*b)):null;
+              branches.push({line,clear:1,k,gap,from:k.whole?s-way*(h+turn-.5):s,dir:way,curve:unit*6,sides,
                 shape:[P(s-way*(h+turn),side*(e0-(k.whole?k.w:sunk))),...sides[0],...sides[1].slice().reverse(),
                   ...(k.whole?[]:[P(s+way*(h+round),side*(e1-sunk)),P(s-way,side*(e1-sunk))])]});
               at+=head*(k.w+unit*1.15);
@@ -5938,7 +5983,7 @@ function initSchematicRenderer(){
       }
       out.push({cuts,gone,kind:best.stub?'stub':best.branches.length>1?'loop':'branch',x:best.end[0],y:best.end[1],i:a.i,name:a.place.name,hit:best.hit,inside:best.inside,crossed:best.crossed,other:across[-best.side],between:best.between||false,
         count:1,routes:part.flatMap(j=>[...j.routes,...j.extra]),bars:[best.bar],
-        branches:best.branches.map(b=>({shape:b.shape,sides:b.sides,halo:b.halo,line:b.line,clear:b.clear,w:b.k.w,color:b.k.j.l.color,routes:b.k.j.routes}))});
+        branches:best.branches.map(b=>({shape:b.shape,gap:b.gap,sides:b.sides,halo:b.halo,line:b.line,clear:b.clear,w:b.k.w,color:b.k.j.l.color,routes:b.k.j.routes}))});
       }
     }
     if(solo){
@@ -6653,6 +6698,11 @@ const terminalLabs=new Map();
             // Judge distance to the actual edge, not to the frame centre.
             const gap=Math.hypot(Math.max(0,localX-W/2),Math.max(0,localY-H/2));
             score=gap+.17*Math.abs(px*dockAxis[1]-py*dockAxis[0]);
+            // The side with fewer lines around it: a sign squeezed between
+            // streets reads as part of the bundle.
+            const air=26*ink,room={...body,w:W+air,h:H+air};
+            const around=rect(X,Y,room.w*Math.abs(c)+room.h*Math.abs(s),room.w*Math.abs(s)+room.h*Math.abs(c));
+            score+=3*ink*new Set(obstacles.filter(q=>!q.stopBody&&hits(around,q,room)).map(q=>q.l||q)).size;
             if(bestDock&&score>=bestDock.score-.05)continue;
           }
           if(info.some(b=>b!==e&&overlaps(box,b.box)&&!separated(body,b.body)))continue;
@@ -6717,7 +6767,10 @@ const terminalLabs=new Map();
     const unit=(window.LG_PX??3.1)*zoomFactor(scale)*(perRoute?1:.64);
     const routeW=unit, sep=unit*.3, outline=unit*.4;
     const rmin=unit*LG_RMIN;
-    const famW=count=>{const c=ribbonWidths.findIndex(k=>count<=k.max);return unit*ribbonWidths[c<0?ribbonWidths.length-1:c].px/5;};
+    // The least width of a line in the overview belongs to the width itself: two
+    // arms of a fork then still add up to its stem and raise no bump on it.
+    const thinnest=transitDetailOpacity()?0:(selected.size?1.35:1.0);
+    const famW=count=>{const c=ribbonWidths.findIndex(k=>count<=k.max);return Math.max(thinnest,unit*ribbonWidths[c<0?ribbonWidths.length-1:c].px/5);};
     routeShiftX=width/2-cx*scale;routeShiftY=height/2-cy*scale;
     const margin=pad+80, x0=(-routeShiftX-margin)/scale, x1=(width-routeShiftX+margin)/scale,
           y0=(-routeShiftY-margin)/scale, y1=(height-routeShiftY+margin)/scale;
@@ -8065,7 +8118,8 @@ const terminalLabs=new Map();
       const transform=context.getTransform();
       // Only a pinhole is filled, one narrower than a single line. A real
       // triangle stays open: filled, it hid the streets under the junction.
-      const pinhole=.7*unit;
+      // In the overview a small one would shrink to a white speck.
+      const pinhole=Math.min(Math.max(.7*unit,1.4),1.3*unit);
       for(const polygon of union)for(const hole of polygon.slice(1)){
         const ring=hole.slice(0,-1);
         if(ring.length<3)continue;
@@ -8170,7 +8224,9 @@ const terminalLabs=new Map();
           left-=len;from=b;if(left<=0)break;
         }
         if(p.direct&&left>reach-.01)seam.lineTo(q[0]+dx*reach,q[1]+dy*reach);
-        context.strokeStyle=p.color;context.lineWidth=strokeWidth(p.w);
+        // A hair narrower than the line: its soft edge painted twice left a
+        // dark tick on the line at every junction.
+        context.strokeStyle=p.color;context.lineWidth=Math.max(strokeWidth(p.w)-.5,p.w*.5);
         context.stroke(seam);
       }
       for(const p of layer.items)for(const w of wedges.get(p)||[]){
@@ -8491,6 +8547,7 @@ const terminalLabs=new Map();
       for(const t of list)for(const b of t.branches){
         spurs.push(b.line);
         context.strokeStyle=context.fillStyle='#fff';context.lineWidth=casing;
+        if(b.gap){const area=trace(b.gap);area.closePath();context.fill(area);}
         // the white edge starts where the corner has left the line
         for(const e of b.sides||[])context.stroke(trace(e.slice(4)));
         if(b.halo){const area=trace(b.halo);area.closePath();context.fill(area);}
@@ -8531,7 +8588,7 @@ const terminalLabs=new Map();
         holdCap(path,barW,t.bars,bands,t.half);
         linkPaths.push({path,w:barW+4,routes:t.routes,color:'#173d40',kind:'Конечная',terminalName:t.name});
         terminalMarks.push({...badgeMark(t,terminalBars.length-1),...t.spot&&{x:t.spot.x,y:t.spot.y,bar:t.spot.bar,reference:t.spot.reference,traces:t.spot.keep,kind:'branch',diamond:true}});
-        blocks.push({x:t.x,y:t.y,edge:t.i,roots:(t.branches.length?t.branches.map(b=>b.line[0]):[[t.x,t.y]]).map(p=>p.map(v=>v/scale)),opacity:el('showTerminalBadges').checked?termAlpha:0,routes:t.routes,bars:t.count,kind:t.kind,hit:t.hit,inside:t.inside,crossed:t.crossed,other:t.other,cuts:(t.cuts||[]).map(c=>c.lane),name:t.name});
+        blocks.push({x:t.x,y:t.y,edge:t.i,roots:(t.branches.length?t.branches.map(b=>b.line[0]):[[t.x,t.y]]).map(p=>p.map(v=>v/scale)),opacity:el('showTerminalBadges').checked?termAlpha:0,routes:t.routes,bars:t.count,kind:t.kind,hit:t.hit,inside:t.inside,crossed:t.crossed,other:t.other,cuts:(t.cuts||[]).map(c=>c.lane),voids:(t.cuts||[]).filter(c=>!c.edge).map(c=>({poly:c.poly,color:c.lane.color})),name:t.name});
 
       }
     }
