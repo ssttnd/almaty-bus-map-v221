@@ -695,15 +695,15 @@ main{--rail-x:max(14px,calc(env(safe-area-inset-left) + 8px));--rail-y:max(14px,
   mask-image:var(--fade-v);
   mask-image:var(--fade-v),var(--fade-h);
   mask-composite:intersect;
-  /* A repeated mask put its solid start into the last pixel of the fade:
-     a pale line across the whole map along the edge of the blur. */
-  mask-repeat:no-repeat;
+  /* The border of a blurred layer shows as a pale line wherever it falls
+     between two pixels. Cut it off where the fade has already ended. */
+  clip-path:inset(0 2px 2px 0);
   -webkit-backdrop-filter:blur(var(--blur));
   backdrop-filter:blur(var(--blur));
 }
 .map-edge-blur.top{top:0;height:calc(var(--rail-y) + var(--dock-h) + 41px);--blur:4px;--fade-v:linear-gradient(#000 2%,#0009 36%,#0004 62%,transparent)}
 .map-edge-blur.top.near{height:calc(var(--rail-y) + var(--dock-h)*.72);--blur:9px;--fade-v:linear-gradient(#000d,#0004 48%,transparent)}
-.map-edge-blur.bottom{bottom:0;height:50px;width:min(100%,332px);--blur:3px;--fade-v:linear-gradient(0deg,#000b,#0005 43%,transparent)}
+.map-edge-blur.bottom{clip-path:inset(2px 2px 0 0);bottom:0;height:50px;width:min(100%,332px);--blur:3px;--fade-v:linear-gradient(0deg,#000b,#0005 43%,transparent)}
 .map-edge-blur.bottom.near{height:25px;--blur:6px;--fade-v:linear-gradient(0deg,#0008,transparent)}
 @media(max-width:680px){
  .map-edge-blur.top{width:100%;--fade-h:linear-gradient(#000,#000)}
@@ -6099,11 +6099,9 @@ const terminalLabs=new Map();
   const terminusCore=s=>s.trim().replace(/^(?:(?:ст\.\s*м\.|станция метро|ж\/д вокзал|железнодорожный вокзал|мкр\.|микрорайон|ул\.|улица|проспект|пр\.|а\/с|а\/в|автостанция|остановка|рынок|тц|трц|трк|жк|гиперм\.)\s+)+/iu,'')
     .replace(/^[«"]|[»"]$/g,'').trim();
   function terminalTitleOptions(t,routes){
-    // These reviewed compact plaques are intentionally numbers-only.
+    // This reviewed compact plaque is intentionally numbers-only.
     if(routes.length===4&&['225','241','242','243'].every(r=>routes.includes(r))&&
        Math.hypot(t.x/scale-77178,t.y/scale-36483)<130)return [];
-    if(routes.length===7&&['13','16','118','249','Т1','Т12','Т25'].every(r=>routes.includes(r))&&
-       Math.hypot(t.x/scale-78118,t.y/scale-37622)<100)return [];
     const parent=t.term||t,points=terminusRoots(parent.branches?parent:{...parent,branches:[]},scale);
     if(!points.length)return [];
     const byName=new Map();
@@ -6130,7 +6128,12 @@ const terminalLabs=new Map();
     // more accurate than arbitrarily choosing one of the platform titles.
     const terms=ranked.map(({name})=>terminusCore(name).split(/[\/,]/).map(s=>s.trim()).filter(s=>s.length>=3));
     const common=(terms[0]||[]).find(s=>terms.every(list=>list.some(q=>terminusNameWords(q)===terminusNameWords(s))));
-    return common?[common]:[];
+    if(common)return [common];
+    // Nothing in common: the name most of them give the place, or its own.
+    // A large terminus never stays without a name.
+    if(first.count>ranked[1].count)return [first.name];
+    const own=ranked.find(q=>q.count===first.count&&terminusNameWords(q.name)===hk)||first;
+    return [own.name];
   }
   function terminalBadges(context,list,G,pad,lanes,measureOnly=false){
     if(!el('showTerminalBadges').checked)return [];
