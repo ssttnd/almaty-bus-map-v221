@@ -1677,7 +1677,7 @@ function terminalItem(t,routes){
   return Object.assign([t.x,t.y,[...t.names].join(' / '),routes,'terminal'],{terminus:t});
 }
 function terminalFade(z=scale,focused=selected.size){
-  const t=Math.max(0,Math.min(1,focused?(z-.105)/.15:(z-.205)/.19));
+  const t=Math.max(0,Math.min(1,focused?(z-.065)/.115:(z-.12)/.165));
   const alpha=t*t*(3-2*t);
   return alpha>.006?alpha:0;
 }
@@ -1915,24 +1915,18 @@ function distanceToStop(stop,x,y){
 }
 
 function paintStops(context,pad) {
-  const found=[], occupied=new Set();
-  const spacing=selected.size?9:scale<.055?32:scale<.16?19:11;
-  if(!el('showStops').checked) return found;
+  const found=[],alpha=terminalFade();
+  if(!el('showStops').checked||!alpha)return found;
+  context.save();
+  context.globalAlpha*=alpha;
   const adaptive=el('adaptiveStops').checked, edges=adaptive?capsuleLanes():null;
   for(const stop of adaptive?adaptiveStations():data.stops) {
-    const [sx,sy,,routes,tag]=stop;
+    const routes=stop[3],tag=stop[4];
     const matching=selected.size?routes.filter(r=>selected.has(r)):routes;
-    // Overview: only transfer stops (many routes); the rest appear zoomed in.
-    const minRoutes=scale<.055?12:scale<.16?6:scale<.3?2:0;
-    if(!matching.length||(!selected.size&&routes.length<minRoutes)) continue;
+    if(!matching.length)continue;
     const [x,y]=stopPoint(stop,stop.station?undefined:matching);
     if(x< -pad||x>width+pad||y< -pad||y>height+pad) continue;
-    if(scale<.30){
-      const col=Math.floor(sx*scale/spacing),row=Math.floor(sy*scale/spacing);
-      if(occupied.has(col+','+row)) continue;
-      for(let i=col-1;i<=col+1;i++) for(let j=row-1;j<=row+1;j++) occupied.add(i+','+j);
-    }
-    const r=(matching.length>1?3.7:2.6)*(scale<.055?.55:scale<.16?.75:1)*stopSizeFactor(scale);
+    const r=(matching.length>1?3.7:2.6)*stopSizeFactor(scale);
     const stroke=matching.length===1?colors[matching[0]]:'#25433a';
     if(stop.station)found.push(paintStopCapsule(context,stop,x,y,Math.max(r,2.5),pad,edges,stroke));
     else{
@@ -1940,7 +1934,8 @@ function paintStops(context,pad) {
       found.push(stop);
     }
   }
-  return found;
+  context.restore();
+  return alpha>=.2?found:[];
 }
 // Stop coordinates come from the same snapshot as the route list.
 const landmarks=[
@@ -1970,7 +1965,7 @@ function drawLandmarks(){
        boxes.some(([a,b,r])=>left<r+12&&left+w>a-12&&Math.abs(top-b)<27)) continue;
     boxes.push([left,top,left+w]);
     dot(x,y,3,'#163936','white');
-    if(el('showStops').checked&&!el('adaptiveStops').checked&&!markers.includes(stop)) markers=[...markers,stop];
+    if(el('showStops').checked&&terminalFade()>=.2&&!el('adaptiveStops').checked&&!markers.includes(stop)) markers=[...markers,stop];
     ctx.strokeStyle='#fffffff5';ctx.lineWidth=4;ctx.strokeText(label,left,top+11);
     ctx.fillStyle='#163936';ctx.fillText(label,left,top+11);
   }
