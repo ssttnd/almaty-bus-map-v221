@@ -907,7 +907,7 @@ function paintLocalBase(out,pad=0){
 // top of anything. They are not pinned to the map: every view picks the spots
 // that are free. Side streets lose their names first on the way out.
 const STREET_NAMES=[ // px, full from this scale
-  ['600 10px',.075],['500 9px',.17],['500 8.5px',.4]
+  ['600 11px',.075],['500 10px',.17],['500 9.5px',.4]
 ];
 const STREET_INK='#a09f99',streetWidths=new Map();
 let streetSpots,nameGrid;
@@ -1008,14 +1008,15 @@ function layStreetNames(W,H,drawLines,details){
     const ink=(x,y)=>{const i=Math.floor(x/cell),j=Math.floor(y/cell);return i>=0&&j>=0&&i<gw&&j<gh&&busy[j*gw+i];};
     const inside=(x,y)=>x>8&&y>8&&x<W-8&&y<H-8;
     // The whole bundle of lines across the street at a point: its two outer edges.
+    const reach=6+30*scale;
     const bundle=along=>{
       const bx=X0+ux*along,by=Y0+uy*along;let near=null;
       if(!inside(bx,by))return null;
       for(let d=0;d<=30&&near===null;d+=1)for(const k of [1,-1])if(ink(bx+nx*d*k,by+ny*d*k)){near=d*k;break;}
       if(near===null)return null;
       let lo=near,hi=near;
-      for(let gap=0,d=near;d<near+60&&gap<=6;d+=1){if(ink(bx+nx*d,by+ny*d)){hi=d;gap=0;}else gap++;}
-      for(let gap=0,d=near;d>near-60&&gap<=6;d-=1){if(ink(bx+nx*d,by+ny*d)){lo=d;gap=0;}else gap++;}
+      for(let gap=0,d=near;d<near+60&&gap<=reach;d+=1){if(ink(bx+nx*d,by+ny*d)){hi=d;gap=0;}else gap++;}
+      for(let gap=0,d=near;d>near-60&&gap<=reach;d-=1){if(ink(bx+nx*d,by+ny*d)){lo=d;gap=0;}else gap++;}
       return [lo,hi];
     };
     // A spot of the run: the bundle's edge where it was, and a free band for
@@ -1025,7 +1026,7 @@ function layStreetNames(W,H,drawLines,details){
       const e=k>0?m[1]:m[0];
       if(edge!==undefined&&Math.abs(e-edge)>2)return false;
       const bx=X0+ux*along,by=Y0+uy*along;
-      for(let d=2;d<=2.5+2*tall+2;d+=1){const x=bx+nx*(e+k*d),y=by+ny*(e+k*d);if(!inside(x,y)||ink(x,y))return false;}
+      for(let d=2;d<=5+2*tall+reach;d+=1){const x=bx+nx*(e+k*d),y=by+ny*(e+k*d);if(!inside(x,y)||ink(x,y))return false;}
       return e;
     };
     let run=null;
@@ -1047,7 +1048,7 @@ function layStreetNames(W,H,drawLines,details){
     const len=run.b-run.a,count=Math.max(1,Math.floor((len+60)/(2*half+420)));
     const spots=[];
     for(let n=0;n<count;n++){
-      const along=run.a+len*(n+.5)/count,off=run.edge+run.k*(2.5+tall+.5);
+      const along=run.a+len*(n+.5)/count,off=run.edge+run.k*(5+tall+.5);
       const x=X0+ux*along+nx*off,y=Y0+uy*along+ny*off;
       if(box(q,x,y,half,tall,.5,c=>busy[c]))continue;
       box(q,x,y,half,tall,6,c=>{busy[c]=1;});
@@ -1066,7 +1067,7 @@ let shownTier=null;
 function nameTier(){let t=0;for(let i=0;i<NAME_TIERS.length;i++)if(scale>=NAME_TIERS[i]*.999)t=i;return t;}
 function tierFont(level,tier){
   const [font]=STREET_NAMES[level],px=parseFloat(font.slice(4));
-  const k=Math.min(1.45,Math.max(.9,Math.pow(NAME_TIERS[tier]*1.2/.3,.3)));
+  const k=Math.min(1.9,Math.max(1,Math.pow(NAME_TIERS[tier]*1.2/.3,.4)));
   return font.slice(0,4)+(px*k).toFixed(1)+'px';
 }
 const fadeAt=(f,t)=>f.from+(f.to-f.from)*Math.min(1,(t-f.t0)/NAME_FADE);
