@@ -5079,21 +5079,24 @@ const terminalLabs=new Map();
       const pin=terminalAngles.get(key);
       const priority=[];
       for(let i=0;i<routes.length;i++)for(const c of palette)if(groups.get(c)[i])priority.push(groups.get(c)[i]);
-      const single=routes.length===1,sidePad=single?2.65*ink:groupPad;
-      // Size single-number badges around the visible glyphs and their orientation mark.
-      let singleBounds;
-      if(single){
-        const label=routes[0],metrics=context.measureText(label);
-        const marked=/^[0689]+$/.test(label)&&/[69]/.test(label);
-        const bottom=Math.max(metrics.actualBoundingBoxDescent,marked?font*.47+.85*ink:0);
-        singleBounds={
-          width:metrics.actualBoundingBoxLeft+metrics.actualBoundingBoxRight,
+      const mono=groups.size===1,sidePad=mono?2.65*ink:groupPad;
+      const monoOrientation=mono&&routes.every(label=>/^[0689]+$/.test(label));
+      const cell=(label,c)=>{
+        const metrics=context.measureText(label);
+        if(!mono)return {label,c,w:metrics.width+3.6*ink};
+        const marked=monoOrientation&&/[69]/.test(label)&&!label.startsWith('+');
+        const bottom=marked?Math.max(metrics.actualBoundingBoxDescent,font*.47+.85*ink):metrics.actualBoundingBoxDescent;
+        return {
+          label,c,w:metrics.actualBoundingBoxLeft+metrics.actualBoundingBoxRight,
           height:metrics.actualBoundingBoxAscent+bottom,
           dx:(metrics.actualBoundingBoxLeft-metrics.actualBoundingBoxRight)/2,
           dy:(metrics.actualBoundingBoxAscent-bottom)/2
         };
-      }
-      const cell=(label,c)=>({label,c,w:single?singleBounds.width:context.measureText(label).width+3.6*ink});
+      };
+      const rowHalfHeight=row=>Math.max(...row.map(token=>token.height||0))/2;
+      const badgeHeight=rows=>mono
+        ?rowHalfHeight(rows[0])+rowHalfHeight(rows.at(-1))+(rows.length-1)*rowH+2*sidePad
+        :rowH*rows.length+2*(sidePad-inset);
       const g=t.edge!==undefined?G.get(t.edge):null,stub=t.kind==='stub';
       let ref=t.reference;
       if(g){
@@ -5162,7 +5165,7 @@ const terminalLabs=new Map();
         const cells=palette.flatMap(c=>groups.get(c).filter(r=>visible.has(r)).map(r=>cell(r,c)));
         if(routes.length>count)cells.push(cell('+'+(routes.length-count)));
         const slot=Math.max(...cells.map(c=>c.w));
-        for(const c of cells)c.w=slot;
+        if(!mono)for(const c of cells)c.w=slot;
         for(const angle of angles){
          const c=Math.cos(angle),s=Math.sin(angle),capAligned=Math.abs(c*barU[0]+s*barU[1])>.7;
          // Rows/columns are in badge coordinates, not the screen axes.
@@ -5201,7 +5204,7 @@ const terminalLabs=new Map();
               start=end;
             }
           }
-          const rw=2*sidePad+Math.max(...rows.map(widthOf)),rh=single?singleBounds.height+2*sidePad:rowH*rows.length+2*(sidePad-inset);
+          const rw=2*sidePad+Math.max(...rows.map(widthOf)),rh=badgeHeight(rows);
           {
             // Fit the shield to the type, never the type to the shield.
             const w=rw,h=rh;
@@ -5249,7 +5252,7 @@ const terminalLabs=new Map();
         const tokens=routes.length===1?[cell(routes[0],color(routes[0]))]:
           [cell(priority[0],color(priority[0])),cell('+'+(routes.length-1))];
         const compact=(routes.length===1?[tokens]:[tokens,[cell('+'+routes.length)]]).map(row=>{
-          const rw=2*sidePad+widthOf(row),rh=single?singleBounds.height+2*sidePad:rowH+2*(sidePad-inset);
+          const rw=2*sidePad+widthOf(row),rh=badgeHeight([row]);
           return {rows:[row],w:rw,h:rh,rw,rh,table:null};
         });
         const choices=[...(wantsFull?fullShapes.values():[]),...(!compactBest?compact:[])];
@@ -5281,7 +5284,7 @@ const terminalLabs=new Map();
       if(!best)continue;
       const {x,y,box,angle,w,h,rows,table,capGap,axis,lateral,leader}=best,shape=new Path2D();
       if(!measureOnly&&!terminalAngles.has(key))terminalAngles.set(key,angle);
-      shape.roundRect(-w/2,-h/2,w,h,single?4.5*ink:Math.min(frameRadius,h/2));
+      shape.roundRect(-w/2,-h/2,w,h,Math.min(mono?4.5*ink:frameRadius,h/2));
       const hit=new Path2D();hit.addPath(shape,new DOMMatrix().translate(x,y).rotate(angle*180/Math.PI));
       context.save();context.globalAlpha*=opacity;
       // Direct placements are close enough to read without a connector.
@@ -5306,7 +5309,6 @@ const terminalLabs=new Map();
       }
       context.save();context.translate(x,y);context.rotate(angle);
       context.fillStyle='#fff';context.fill(shape);
-      const mono=groups.size===1;
       context.strokeStyle=mono?palette[0]:'#87928e';
       context.lineWidth=(mono?.9:.8)*ink;context.stroke(shape);
       // Project the direction to the terminal into the rotated badge.
@@ -5320,7 +5322,7 @@ const terminalLabs=new Map();
         });
       }
       const shown=rows.flat().map(c=>c.label).filter(s=>s&&s[0]!=='+');
-      const orient=shown.length>0&&shown.every(s=>/^[0689]+$/.test(s));
+      const orient=mono?monoOrientation:shown.length>0&&shown.every(s=>/^[0689]+$/.test(s));
       const paintRows=({rows,rw,rh},alpha)=>{
        if(alpha<=.01)return;
        context.save();context.clip(shape);context.globalAlpha*=alpha;
@@ -5328,7 +5330,7 @@ const terminalLabs=new Map();
        rows.forEach((row,j)=>{
         let a=-rw/2+sidePad;
         if(table==='rows'&&towardX>0)a=rw/2-sidePad-widthOf(row);
-        const cy=(j-(rows.length-1)/2)*pitch;
+        const cy=mono?-rh/2+sidePad+rowHalfHeight(rows[0])+j*pitch:(j-(rows.length-1)/2)*pitch;
         for(let i=0;i<row.length;){
           const start=i,left=a,c=row[i].c;
           while(i<row.length&&row[i].c===c)a+=row[i++].w+gap;
@@ -5346,7 +5348,7 @@ const terminalLabs=new Map();
        fillTerminalGroups(context,frames,chipRadius,c=>tint(c,[250,251,253],.145));
        for(const {token,tx,cy,c} of glyphs){
          context.fillStyle=c?'#22293a':'#657185';
-         const textX=tx+(singleBounds?.dx??0),textY=cy+(singleBounds?.dy??.05*ink);
+         const textX=tx+(token.dx??0),textY=cy+(token.dy??.05*ink);
          context.fillText(token.label,textX,textY);
          if(orient&&/[69]/.test(token.label)&&token.label[0]!=='+'){
            const mark=Math.min(token.w*.50,Math.max(3.4*ink,context.measureText(token.label).width*.57));
