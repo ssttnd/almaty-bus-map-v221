@@ -1104,13 +1104,16 @@ function layStreetNames(W,H,drawLines,details,tier,placed,M){
 }
 // The size changes in steps of the scale; between steps a name keeps its size
 // and its place on the map. At a step the old set fades out and the new one in.
-const NAME_TIERS=[.075,.165,.36,.8,1.75,3.85],NAME_FADE=280,namesAt=new Map(),tierFades=new Map();
+// From .5 on in one set, sized as the names on the plates (6.04 px at
+// MAP_LOCK) and growing with the map just as they do; further out, steps of x1.7.
+const NAME_TIERS=[.06,.102,.173,.294,.5],PLATE_NAME_PX=6.04,NAME_FADE=280,namesAt=new Map(),tierFades=new Map();
 let shownTier=null;
 function nameTier(){let t=0;for(let i=0;i<NAME_TIERS.length;i++)if(scale>=NAME_TIERS[i]*.999)t=i;return t;}
 function tierFont(level,tier){
-  const [font]=STREET_NAMES[level],px=parseFloat(font.slice(4));
+  const [font]=STREET_NAMES[level];
+  if(tier===NAME_TIERS.length-1)return font.slice(0,4)+(PLATE_NAME_PX*NAME_TIERS[tier]/MAP_LOCK).toFixed(2)+'px';
   // The size at the start of a step; it grows with the map up to the next.
-  return font.slice(0,4)+(px*.75).toFixed(2)+'px';
+  return font.slice(0,4)+[6.8,6.5,6.3][level]+'px';
 }
 const fadeAt=(f,t)=>f.from+(f.to-f.from)*Math.min(1,(t-f.t0)/NAME_FADE);
 // Names are laid once per piece of the map and per step of the scale, in map
