@@ -1946,6 +1946,7 @@ function paintStops(context,pad) {
   context.save();
   context.globalAlpha*=alpha;
   const edges=capsuleLanes();
+  const terminalBadges=window.LG_TERMS?.badges||[];
   for(const stop of adaptiveStations()) {
     const routes=stop[3];
     const matching=selected.size?routes.filter(r=>selected.has(r)):routes;
@@ -1953,6 +1954,10 @@ function paintStops(context,pad) {
     if(!matching.length&&![...selected].some(route=>stop.station?.passingRoutes.has(route)))continue;
     const [x,y]=stopPoint(stop,stop.station?undefined:matching);
     if(x< -pad||x>width+pad||y< -pad||y>height+pad) continue;
+    // A visible terminal badge already identifies all routes at this stop.
+    if(matching.length&&terminalBadges.some(badge=>badge.opacity>=.20&&
+      Math.hypot(badge.origin[0]-stop[0]*scale,badge.origin[1]-stop[1]*scale)<=32*scale&&
+      matching.every(route=>badge.labels.includes(route))))continue;
     found.push(paintStopCapsule(context,stop,x,y,pad,edges,matching));
   }
   context.restore();
