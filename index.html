@@ -1974,12 +1974,8 @@ function drawLandmarks(){
   }
   ctx.restore();
 }
-let hoverTurn=null;
-function setHoverTurn(key){
-  if(key!==hoverTurn){hoverTurn=key;render();}
-}
 function traceTurn(){
-  const key=hoverTurn||activeRibbon?.key;
+  const key=activeRibbon?.key;
   if(!key||scale<.06) return;
   const turn=drawnRibbons.find(r=>r.key===key);
   if(!turn?.trace) return;
@@ -2221,7 +2217,7 @@ function resize(){
   } else render();
 }
 function zoom(f,x=width/2,y=height/2,live=false,soften=false){
-  hideMapHint();hoverTurn=null;
+  hideMapHint();
   const ease=live&&soften&&!motion.matches;
   const start=ease&&wheelTarget?wheelTarget:{x:cx,y:cy,z:scale};
   const z=Math.min(3,Math.max(.002,start.z*f));
@@ -2251,10 +2247,11 @@ function hitStop(x,y){
   }
   return found;
 }
-function hitRibbon(x,y){
+function hitRibbon(x,y,kind){
   if(el('showAxes').checked||!drawnRibbons.length) return null;
   ctx.save();ctx.setTransform(1,0,0,1,0,0);
   const match=drawnRibbons.findLast(r=>{
+    if(kind&&r.kind!==kind)return false;
     if(r.fill)return ctx.isPointInPath(r.path,(x-routeShiftX)/routePreviewScale,(y-routeShiftY)/routePreviewScale);
     ctx.lineWidth=Math.max(r.width,4/routePreviewScale);
     return ctx.isPointInStroke(r.path,(x-routeShiftX)/routePreviewScale,(y-routeShiftY)/routePreviewScale);
@@ -2302,7 +2299,7 @@ el('stopScopeReset').onclick=resetRoutesHere;
 
 canvas.addEventListener('pointerdown',e=>{
   if(zoomTimer&&e.pointerType!=='touch'){clearTimeout(zoomTimer);zoomTimer=0;zoomAnchor=null;wheelTarget=null;wheelFrameTime=0;clearZoomSprite();draw();}
-  setHoverTurn(null);hideMapHint();
+  hideMapHint();
   canvas.setPointerCapture(e.pointerId);drag=[e.clientX,e.clientY,cx,cy,false];
 });
 canvas.addEventListener('pointermove',e=>{
@@ -2316,7 +2313,7 @@ canvas.addEventListener('pointermove',e=>{
   if(zoomTimer){hideMapHint();return;}
   const stop=(!el('showAxes').checked||el('showTermini').checked)&&hitStop(e.offsetX,e.offsetY),hint=el('hint');
   if(stop){
-    cancelMapHintHide();setHoverTurn(null);canvas.style.cursor='pointer';
+    cancelMapHintHide();canvas.style.cursor='pointer';
     if(hoveredHintStop!==stop||hint.style.display==='none'){
       hoveredHintStop=stop;
       hint.replaceChildren(text('div',stop[2]),text('div',stop[3].join(' · ')));
@@ -2328,15 +2325,14 @@ canvas.addEventListener('pointermove',e=>{
     return;
   }
   if(hoveredHintStop){delayMapHintHide();return;}
-  const ribbon=hitRibbon(e.offsetX,e.offsetY);
-  setHoverTurn(ribbon?.key);canvas.style.cursor=ribbon?'pointer':'grab';
-  if(!ribbon){hideMapHint();return;}
-  hint.textContent=(ribbon.kind||'Участок')+' · '+[...ribbon.routes].sort(byNumber).join(', ');
+  const terminal=hitRibbon(e.offsetX,e.offsetY,'Конечная');
+  canvas.style.cursor=terminal?'pointer':'grab';
+  if(!terminal){hideMapHint();return;}
+  hint.textContent='Конечная · '+[...terminal.routes].sort(byNumber).join(', ');
   hint.style.display='block';fitMapHint(hint,e.offsetX,e.offsetY);
 });
 canvas.addEventListener('pointerleave',()=>{
   if(hoveredHintStop)delayMapHintHide();else hideMapHint();
-  setHoverTurn(null);
 });
 canvas.addEventListener('pointercancel',()=>{drag=null;render();});
 canvas.addEventListener('pointerup',e=>{
@@ -2380,7 +2376,7 @@ window.addEventListener('online',()=>{
 for(const box of document.querySelectorAll('input[type=checkbox][hidden]'))box.checked=box.defaultChecked;
 el('lanes').onchange=render;
 el('showAxes').onchange=()=>{hideMapHint();render();};el('axesRamps').onchange=render;
-el('allTurns').onchange=()=>{setHoverTurn(null);activeRibbon=null;details();render();};
+el('allTurns').onchange=()=>{activeRibbon=null;details();render();};
 el('adaptiveStops').onchange=()=>{
   if(el('adaptiveStops').checked){
     el('showStops').checked=true;
