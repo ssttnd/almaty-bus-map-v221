@@ -5853,6 +5853,12 @@ const terminalLabs=new Map();
     };
     context.save();if(measureOnly)context.globalAlpha=0;context.font='700 '+font+'px system-ui';
     context.textAlign='center';context.textBaseline='middle';
+    const depot=list.find(t=>t.edge===539&&t.routes.includes('236'));
+    const opposite=list.find(t=>t.edge===1231&&t.routes.includes('110'));
+    if(depot&&opposite&&!individualColors&&depot.routes.length===12){
+      list=list.filter(t=>t!==opposite).map(t=>t===depot?
+        {...t,routes:[...t.routes,'110'],opposite}:t);
+    }
     for(const t of list.sort((a,b)=>b.routes.length-a.routes.length||a.x-b.x||a.y-b.y)){
       if(t.x+routeShiftX< -pad-175||t.x+routeShiftX>width+pad+175||
          t.y+routeShiftY< -pad-70||t.y+routeShiftY>height+pad+70)continue;
@@ -5965,6 +5971,9 @@ const terminalLabs=new Map();
        const counts=routes.length===1?[1]:Array.from({length:maxVisible+1},(_,i)=>maxVisible-i);
        const wantTable=palette.length>1;
        const plans=widths.map((w,i)=>({w,index:i,table:false}));
+       if(t.opposite&&routes.length===13)
+         plans.unshift({w:widths[0],index:-20,table:true,reviewedRows:[
+           ['110','236','245','247','256'],['122','134','206','238'],['65','66','105','218']]});
        if(routes.length===6&&['49','61','136','142','226','250'].every(r=>routes.includes(r))&&
           Math.hypot(t.x/scale-67756,t.y/scale-42546)<120)
          plans.unshift({w:widths[0],index:-8,table:true,reviewedRows:[['49','61','136'],['142','226','250']]});
@@ -6536,6 +6545,11 @@ const terminalLabs=new Map();
     const vis=E.filter(e=>e.i!==terminal?.spur&&!(perRoute?emptyReturns:diagramHidden).has(e.i)&&!schematicTail.has(e.i)&&
       (window.LG_ALL||!(e.r<x0||e.l>x1||e.b<y0||e.t>y1)));
     const visSet=new Set(vis.map(e=>e.i));
+    // Opposing approaches to Avtostantsiya. Only the schematic view uses
+    // this shared dock; the individual service retains its surveyed path.
+    const busDock=!perRoute&&el('newTermini').checked&&el('showTerminalBadges').checked&&
+      transitDetailOpacity()&&visSet.has(539)&&visSet.has(1231)&&
+      E[539].ro.includes('236')&&E[1231].ro.includes('110');
     // neighbours of visible edges are needed for the fronts and orders
     const need=new Set(visSet);
     for(const e of vis) for(const end of [0,1]) for(const kk of nodeEnds.get(e.nodes[end])) need.add(kk>>1);
@@ -6625,6 +6639,12 @@ const terminalLabs=new Map();
       });
       const ext=[0,1].map(end=>Math.max(...lanes.map(l=>Math.abs(l.o[end])+l.w/2)));
       let sp=foldTight((terminal?.straight.get(i)||e.pts).map(([x,y])=>[x*scale,y*scale]),Math.max(...ext)+rmin,unit);
+      if(busDock&&i===1231){
+        const [x,y]=E[539].pts.at(-1),[a,b]=E[539].pts.at(-2);
+        const length=Math.hypot(x-a,y-b),u=(x-a)/length,v=(y-b)/length;
+        const along=d=>[(x+u*d)*scale,(y+v*d)*scale];
+        sp=[along(242),along(295),[66135*scale,40760*scale],[66406*scale,40915*scale],...sp.slice(1)];
+      }
       const cap=i===terminal?.westTail||i===terminal?.eastTail;
       if(i===terminal?.westTail){
         const chain=cumOf(sp),cut=Math.min(chain.at(-1)*.91,Math.max((terminal.back+23)*scale,terminal.back*scale+6*unit));
@@ -8128,7 +8148,7 @@ const terminalLabs=new Map();
       if(compactTermini){
         const preview=terminalBadges(context,[...terminalMarks,...all.map(t=>badgeMark(t,-1))],G,pad,badgeTracks,true);
         const visible=new Set(preview.map(b=>b.source.term));
-        list=all.filter(t=>visible.has(t));
+        list=all.filter(t=>visible.has(t)||busDock&&t.i===1231);
       }
       // With stops on, a terminus on a continuing line is a diamond in its own
       // stop: no branch leaves the line, and the badge stands by that stop.
@@ -8361,6 +8381,7 @@ const terminalLabs=new Map();
     drawnPaths=perRoute?[...routePaths]:[];
     const badges=terminalBadges(context,terminalMarks,G,pad,badgeTracks);
     const covered=new Set(badges.map(b=>b.key));
+    for(const b of badges)if(b.source.opposite)covered.add(b.source.opposite.key);
     context.save();context.globalAlpha*=termAlpha;
     terminalBars.forEach((cap,i)=>{
       if(covered.has(i)||(!cap.onlyWithBadge&&!el('showTerminalBadges').checked))drawCap(cap);
