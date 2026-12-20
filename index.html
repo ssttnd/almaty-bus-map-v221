@@ -1271,7 +1271,8 @@ function inkOn(color){
 }
 // The one look of a route number: its line's colour, see .chip.
 function paintChip(node,route){
-  const color=colors[route]||'#68736d';
+  const color=lineInk(route)||'#68736d';
+  node.dataset.route=route;
   node.classList.add('chip');
   node.style.setProperty('--color',color);node.style.setProperty('--chip-ink',inkOn(color));
   return node;
@@ -1508,7 +1509,19 @@ function ribbonLabels(context,candidates,offsetX,offsetY,pad,detail,arrowBoxes=[
 }
 
 function ribbonColor(name){return data.palette[name]||'#b9c0c6';}
-function paintRoutes(context,pad){window.strokeLG(context,pad);}
+// Chips wear the colours the lines have now: these change with the number of
+// colour groups and with a selection.
+let chipInk='';
+function recolourChips(){
+  const now=[window.LG_LEVEL,el('lanes').checked,selected.size>0].join();
+  if(now===chipInk)return;
+  chipInk=now;
+  for(const chip of document.querySelectorAll('.chip[data-route]'))paintChip(chip,chip.dataset.route);
+}
+function paintRoutes(context,pad){
+  recolourChips();settleStops(pad);
+  window.strokeLG(context,pad);
+}
 function dragPadding(){
   if(highDensityTouch.matches)return Math.min(144,Math.max(96,Math.ceil(Math.max(width,height)*.12)));
   return Math.min(280,Math.max(150,Math.ceil(Math.max(width,height)*.20)));
@@ -2313,7 +2326,7 @@ function stationSideDotOffset(x,y,nx,ny,body,bundle,size,ink){
 }
 const STOP_LINE='#304e45',STOP_DOT='#8a9a94';
 // The colour a service is drawn in right now.
-const lineInk=r=>selected.size||el('lanes').checked?colors[r]:window.LG_INK(r);
+const lineInk=r=>selected.size||el('lanes').checked?colors[r]:window.LG_INK?.(r)||colors[r];
 const stopSteps=new WeakMap(),besideDrawn=new WeakMap();
 let besidePairs;
 // The larger stop next to this one on a parallel carriageway, if there is one.
@@ -2362,12 +2375,23 @@ function paintStopCapsule(context,stop,x,y,pad,edges,matching,step){
   const stepKey=stop.station&&stationKey(stop.station)+'|'+matching.length,searching=step!==undefined;
   step??=steps?.get(stepKey)??0;
   const {station}=stop;
-  const candidates=new Set();
-  if(edges&&station){
+  const candidates=new Set(),pin=edges&&station&&stopPins?.pins.get(stepKey);
+  if(pin){
+    // The place is settled; the lines through it are looked up there.
+    const a=pin.x*scale,b=pin.y*scale;
+    x+=(pin.x-stop[0])*scale;y+=(pin.y-stop[1])*scale;
+    stop=Object.assign([pin.x,pin.y,...stop.slice(2)],{station});
+    for(const [edge,lanes] of edges)if(lanes.some(l=>{
+      const [p,q]=l.line[0],[c,d]=l.line.at(-1),m=60*scale;
+      if(a<Math.min(p,c)-m||a>Math.max(p,c)+m||b<Math.min(q,d)-m||b>Math.max(q,d)+m)return false;
+      const cross=l.routes.some(r=>matching.includes(r))&&stationCrossing(l,a,b,pin.tx,pin.ty);
+      return cross&&Math.abs(cross.offset-pin.mid*scale)<pin.reach*scale;
+    }))candidates.add(edge);
+  }else if(edges&&station){
     if(edges.has(station.junctionEdge))candidates.add(station.junctionEdge);
     else for(const raw of station.stops)for(const edge of edgesOfStop(raw))candidates.add(edge);
   }
-  if(edges&&station){
+  if(edges&&station&&!pin){
     const offset=junctionStopOffset(station,edges,step);
     if(offset){
       const dx=station.tx*offset,dy=station.ty*offset;
@@ -2389,8 +2413,8 @@ function paintStopCapsule(context,stop,x,y,pad,edges,matching,step){
     }
   }
   let worldX=stop[0]*scale,worldY=stop[1]*scale;
-  let [tx,ty]=candidates.size?stationAxis(station,candidates,worldX,worldY):[1,0];
-  if(edges&&station&&!station.capAligned){
+  let [tx,ty]=pin?[pin.tx,pin.ty]:candidates.size?stationAxis(station,candidates,worldX,worldY):[1,0];
+  if(edges&&station&&!pin&&!station.capAligned){
     const spot=stopOnLanes(candidates,edges,matching,worldX,worldY,tx,ty);
     if(spot){
       stop=Object.assign([stop[0]+spot.dx/scale,stop[1]+spot.dy/scale,...stop.slice(2)],{station});
@@ -2399,7 +2423,7 @@ function paintStopCapsule(context,stop,x,y,pad,edges,matching,step){
     }
   }
   // Level with the stop on the parallel carriageway, as that one is drawn.
-  const beside=edges&&station&&!station.capAligned&&!step&&besideStop(station);
+  const beside=edges&&station&&!pin&&!station.capAligned&&!step&&besideStop(station);
   if(beside){
     let across=besideDrawn.get(edges);
     if(!across)besideDrawn.set(edges,across=new Map());
@@ -2496,7 +2520,7 @@ function paintStopCapsule(context,stop,x,y,pad,edges,matching,step){
   const r=round?span:Math.min(span,2.55*ink);
   // At the usual setback the mark may still lie on a line that turns or crosses
   // there. Such a stop stands a little further back.
-  if(station&&!station.capAligned&&(station.tx||station.ty)&&edges&&(searching||!steps.has(stepKey))){
+  if(station&&!pin&&!station.capAligned&&(station.tx||station.ty)&&edges&&(searching||!steps.has(stepKey))){
     const blocked=crossedBy(worldX+nx*mid,worldY+ny*mid,nx,ny,span-r,r,tx,ty);
     if(searching&&blocked)return null;
     // Services whose line passes by somewhere else.
@@ -2693,7 +2717,7 @@ function diamondTermini(termini,scale){
 // The stops in view as they are drawn: a straight body with round ends.
 function stopBodies(pad){
   const edges=capsuleLanes(),out=[];
-  for(const item of stationsBesideStubs(adaptiveStations())){
+  for(const item of shownStations()){
     const matching=selected.size?item[3].filter(r=>selected.has(r)):item[3];
     if(!matching.length)continue;
     const x=item[0]*scale+routeShiftX,y=item[1]*scale+routeShiftY;
@@ -2713,7 +2737,7 @@ function paintStops(context,pad) {
   context.globalAlpha*=alpha;
   const edges=capsuleLanes();
   const terminalBadges=window.LG_TERMS?.badges||[];
-  for(const stop of stationsBesideStubs(adaptiveStations())) {
+  for(const stop of shownStations()) {
     const routes=stop[3];
     const matching=selected.size?routes.filter(r=>selected.has(r)):routes;
     if(!matching.length&&!selected.size)continue;
@@ -3097,7 +3121,7 @@ function fitMapHint(hint,x,y){
 }
 const routeChip=route=>paintChip(text('strong',route),route);
 function routeChips(routes){
-  const order=Object.values(data.palette),rank=r=>{const i=order.indexOf(colors[r]);return i<0?order.length:i;};
+  const order=Object.values(data.palette),rank=r=>{const i=order.indexOf(lineInk(r));return i<0?order.length:i;};
   const row=document.createElement('div');row.className='stop-chips';
   row.append(...routes.slice().sort((a,b)=>rank(a)-rank(b)||byNumber(a,b)).map(routeChip));
   return row;
@@ -3268,9 +3292,61 @@ const fullTurnbackControl=el('showFullTurnbacks');
       adaptiveStationList=undefined;crossroads=undefined;besidePairs=undefined;acrossLines={};
       for(const cache of [adaptiveByPlatform,stubStations,junctionEdges,junctionStopPeers,stopsOnEdge])cache.clear();
       initSchematicRenderer();
+      stopPins=null;
       if(level!==undefined&&level!==window.LG_LEVEL)window.LG_SET_LEVEL(level);
       render();
     }
+// Long turnarounds are only drawn on top: every stop keeps the place it has on
+// the plain map. That map stays at hand as a world of its own, and whatever is
+// in view is looked up there.
+const turnbackCaches=[adaptiveByPlatform,stubStations,junctionEdges,junctionStopPeers,stopsOnEdge];
+const rendererKeys=()=>Object.keys(window).filter(k=>k==='strokeLG'||k.startsWith('LG_'));
+function worldNow(){
+  return {lg:data.lg,marks:data.adaptiveStops.marks,arrows:{...routeArrows},
+    renderer:Object.fromEntries(rendererKeys().map(k=>[k,window[k]])),caches:turnbackCaches.map(c=>[...c]),
+    list:adaptiveStationList,crossroads,besidePairs,acrossLines,stopEdges,gap:el('gapMode').onchange};
+}
+function enterWorld(w){
+  data.lg=w.lg;data.adaptiveStops.marks=w.marks;Object.assign(routeArrows,w.arrows);
+  for(const k of rendererKeys())if(!(k in w.renderer))delete window[k];
+  Object.assign(window,w.renderer);
+  turnbackCaches.forEach((c,i)=>{c.clear();for(const [k,v] of w.caches[i])c.set(k,v);});
+  adaptiveStationList=w.list;({crossroads,besidePairs,acrossLines,stopEdges}=w);
+  el('gapMode').onchange=w.gap;
+}
+let plainWorld=null,stopPins=null;
+function settleStops(pad){
+  if(!fullTurnbackControl?.checked||!el('showStops').checked){stopPins=null;return;}
+  const mode=window.LG_LEVEL+'|'+el('gapMode').value;
+  const key=[mode,scale,el('lanes').checked,el('allTurns').checked,...selected].join('|');
+  const m=pad/scale,view=[cx-width/2/scale-m,cy-height/2/scale-m,cx+width/2/scale+m,cy+height/2/scale+m];
+  if(stopPins?.key===key&&view.every((v,i)=>i<2?v>=stopPins.view[i]-.01:v<=stopPins.view[i]+.01))return;
+  const full=worldNow(),level=window.LG_LEVEL;
+  stopPins=null;
+  const pins=new Map();let items;
+  try{
+    if(plainWorld?.mode===mode)enterWorld(plainWorld);
+    else{
+      enterWorld({...full,...compactTurnbackLayout,caches:turnbackCaches.map(()=>[]),
+        list:undefined,crossroads:undefined,besidePairs:undefined,acrossLines:{},stopEdges:null});
+      initSchematicRenderer();
+      if(level!==window.LG_LEVEL)window.LG_SET_LEVEL(level);
+    }
+    stopProbe.save();window.strokeLG(stopProbe,pad);stopProbe.restore();
+    items=stationsBesideStubs(adaptiveStations());
+    const edges=capsuleLanes();
+    for(const item of items){
+      const routes=selected.size?item[3].filter(r=>selected.has(r)):item[3];
+      if(!item.station||!routes.length||item[0]<view[0]-200||item[1]<view[1]-200||item[0]>view[2]+200||item[1]>view[3]+200)continue;
+      const {0:x,1:y,capsule:c}=paintStopCapsule(stopProbe,item,0,0,0,edges,routes);
+      pins.set(stationKey(item.station)+'|'+routes.length,{x,y,tx:c.ny,ty:-c.nx,mid:c.mid,reach:c.half+c.radius});
+    }
+    plainWorld={...worldNow(),mode};
+  }finally{enterWorld(full);}
+  stopPins={key,view,pins,items};
+}
+// The stops to show, wherever they are placed.
+const shownStations=()=>stopPins?.items||stationsBesideStubs(adaptiveStations());
     if(fullTurnbackControl){fullTurnbackControl.checked=false;fullTurnbackControl.onchange=toggleFullTurnbacks;}
     el('showStops').onchange=render;el('newTermini').onchange=()=>{routeViews.length=0;render();};el('showBasemap').onchange=render;el('showArrows').onchange=render;el('showTerminalBadges').onchange=render;
 el('showTermini').onchange=()=>{
