@@ -5271,7 +5271,8 @@ const terminalLabs=new Map();
       shape.roundRect(-w/2,-h/2,w,h,single?4.5*ink:Math.min(frameRadius,h/2));
       const hit=new Path2D();hit.addPath(shape,new DOMMatrix().translate(x,y).rotate(angle*180/Math.PI));
       context.save();context.globalAlpha*=opacity;
-      if(leader){
+      // Direct placements are close enough to read without a connector.
+      if(leader&&capGap>12*ink){
         // Let existing ribbons pass over the leader, never under it.
         const point=d=>[t.x+d*axis[0],t.y+d*axis[1]];
         context.beginPath();
@@ -5288,10 +5289,7 @@ const terminalLabs=new Map();
           }
         }
         context.strokeStyle='#81958c';context.lineWidth=Math.max(.65,.55*ink);context.stroke();
-      }else if(capGap>4*ink&&capGap<=15*ink&&Math.abs(lateral)<.1){
-        context.beginPath();context.moveTo(t.x+axis[0]*ink,t.y+axis[1]*ink);
-        context.lineTo(t.x+axis[0]*(capGap-.4*ink),t.y+axis[1]*(capGap-.4*ink));
-        context.strokeStyle='#83948e';context.lineWidth=.50*ink;context.stroke();
+
       }
       context.save();context.translate(x,y);context.rotate(angle);
       context.fillStyle='#fff';context.fill(shape);
