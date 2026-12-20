@@ -1852,11 +1852,11 @@ function stationAxis(station,edges,x,y){
   return axis;
 }
 function paintStopStatus(context,cross,at,r,ink){
-  const radius=Math.min(r*.55,Math.max(1.1*ink,cross.width*.48));
+  const radius=Math.min(r*.5,1.16*ink);
   context.beginPath();
-  context.arc(at,0,radius,0,Math.PI*2);
+  context.arc(at,0,cross.oneWay?radius-.26*ink:radius,0,Math.PI*2);
   if(cross.oneWay){
-    context.lineWidth=Math.max(.6*ink,radius*.48);
+    context.lineWidth=.52*ink;
     context.strokeStyle=cross.color;
     context.stroke();
   }else{
@@ -1864,23 +1864,22 @@ function paintStopStatus(context,cross,at,r,ink){
     context.fill();
   }
 }
-function paintStopCapsule(context,stop,x,y,minRadius,pad,edges,stroke){
+function paintStopCapsule(context,stop,x,y,pad,edges,stroke){
   const {station}=stop;
   const candidates=new Set(station.stops.flatMap(edgesOfStop));
   const worldX=stop[0]*scale,worldY=stop[1]*scale;
   const [tx,ty]=stationAxis(station,candidates,worldX,worldY);
   const nx=-ty,ny=tx,ink=stopSizeFactor(scale);
-  let low=Infinity,high=-Infinity,laneCount=0;
+  let low=Infinity,high=-Infinity;
   const crossings=[];
   for(const edge of candidates){
     const lanes=edges.get(edge)||[];
-    laneCount=Math.max(laneCount,lanes.length);
     for(const lane of lanes){
       const cross=stationCrossing(lane,worldX,worldY,tx,ty);
       if(!cross)continue;
       const {offset,width}=cross;
-      low=Math.min(low,offset-width/2-1.2*ink);
-      high=Math.max(high,offset+width/2+1.2*ink);
+      low=Math.min(low,offset-width/2);
+      high=Math.max(high,offset+width/2);
       const served=lane.routes.filter(route=>station.served.has(route));
       if(served.length){
         const oneWay=served.every(route=>station.oneWay.has(route));
@@ -1889,17 +1888,16 @@ function paintStopCapsule(context,stop,x,y,minRadius,pad,edges,stroke){
     }
   }
   const mid=low<=high?(low+high)/2:0;
-  // The lane mode sets the proportions, and the full cross-section sets
-  // the size. Zoom alone must never stretch one dimension independently.
-  const aspect=Math.max(station.platforms.length===2?1.55:1,1+.7*(laneCount-1));
-  const span=Math.max(aspect*minRadius,low<=high?(high-low)/2:0);
-  const r=span/aspect;
+  // Measure both ends from the outer edges of the actual ribbons.
+  const padding=1.35*ink;
+  const span=low<=high?(high-low)/2+padding:2.5*ink;
+  const r=Math.min(span,2.55*ink);
   context.save();
   context.translate(x+pad+nx*mid,y+pad+ny*mid);
   const angle=Math.atan2(ny,nx);
   context.rotate(angle);context.beginPath();context.roundRect(-span,-r,2*span,2*r,r);
   context.fillStyle='white';context.fill();
-  context.strokeStyle=stroke;context.lineWidth=1.1*ink;context.stroke();
+  context.strokeStyle=stroke;context.lineWidth=.78*ink;context.stroke();
   if(crossings.length){
     context.clip();
     for(const cross of crossings)paintStopStatus(context,cross,cross.offset-mid,r,ink);
@@ -1933,7 +1931,7 @@ function paintStops(context,pad) {
     if(x< -pad||x>width+pad||y< -pad||y>height+pad) continue;
     const r=(matching.length>1?3.7:2.6)*stopSizeFactor(scale);
     const stroke=matching.length===1?colors[matching[0]]:'#25433a';
-    if(stop.station)found.push(paintStopCapsule(context,stop,x,y,Math.max(r,2.5),pad,edges,stroke));
+    if(stop.station)found.push(paintStopCapsule(context,stop,x,y,pad,edges,stroke));
     else{
       dot(x+pad,y+pad,r,tag==='confirmed'?'white':'#fff2cf',stroke,context);
       found.push(stop);
