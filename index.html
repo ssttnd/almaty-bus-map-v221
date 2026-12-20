@@ -7820,7 +7820,11 @@ const terminalLabs=new Map();
         return tail;
       });
       const path=new Path2D(),line=[...tails[0].slice().reverse(),...own,...tails[1]];
-      path.moveTo(...line[0]);for(const q of line.slice(1))path.lineTo(...q);
+      // The link's own arcs, not the points sampled from them: zoomed in, those
+      // show as facets.
+      path.moveTo(...line[0]);for(const q of line.slice(1,tails[0].length))path.lineTo(...q);
+      for(const [name,v] of p.ops)path[name==='moveTo'?'lineTo':name](...v);
+      for(const q of tails[1])path.lineTo(...q);
       const k=grid.a,half=(strokeWidth(p.w)+casing)/2+2;
       const reach=Math.hypot(own.at(-1)[0]-own[0][0],own.at(-1)[1]-own[0][1]);
       // Only as large as the link itself: a clip costs by its area.
