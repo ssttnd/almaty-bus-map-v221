@@ -907,10 +907,10 @@ function paintLocalBase(out,pad=0){
 // top of anything. They are not pinned to the map: every view picks the spots
 // that are free. Side streets lose their names first on the way out.
 const STREET_NAMES=[ // px, full from this scale
-  ['600 11px',.075],['500 10px',.17],['500 9px',.4]
+  ['600 10px',.075],['500 9px',.17],['500 8.5px',.4]
 ];
 const STREET_INK='#a09f99',streetWidths=new Map();
-let streetSpots,nameGrid,lastNames=[];
+let streetSpots,nameGrid,lastNames=[],namesScale=1;
 const shortStreet=name=>name.replace(/(^|\s)улица(?=\s|$)/i,'$1ул.').replace(/(^|\s)проспект(?=\s|$)/i,'$1пр.')
   .replace(/(^|\s)микрорайон(?=\s|$)/i,'$1мкр.').replace(/(^|\s)переулок(?=\s|$)/i,'$1пер.').replace('автомобильная дорога','дорога');
 function streetNameOpacity(level){
@@ -928,27 +928,31 @@ function busAlong(q){
       for(let t=0;t<=len;t+=40){
         const key=Math.floor((a+(c-a)*t/len)/100)+','+Math.floor((b+(d-b)*t/len)/100);
         if(!busCells.has(key))busCells.set(key,[]);
-        busCells.get(key).push([a,b,c,d,len]);
+        busCells.get(key).push([a,b,c,d,len,pts]);
       }
     }
   }
   for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++)
-    for(const [a,b,c,d,len] of busCells.get((Math.floor(q.x/100)+i)+','+(Math.floor(q.y/100)+j))||[]){
+    for(const [a,b,c,d,len,pts] of busCells.get((Math.floor(q.x/100)+i)+','+(Math.floor(q.y/100)+j))||[]){
       if(Math.abs(((c-a)*q.c+(d-b)*q.s)/len)<.9)continue;
       const t=Math.max(0,Math.min(1,((q.x-a)*(c-a)+(q.y-b)*(d-b))/len/len));
-      if(Math.hypot(a+(c-a)*t-q.x,b+(d-b)*t-q.y)<70)return true;
+      if(Math.hypot(a+(c-a)*t-q.x,b+(d-b)*t-q.y)>=70)continue;
+      // The name goes along the line itself, at the foot of the street's point.
+      let u=(c-a)/len,v=(d-b)/len;if(u<0||u===0&&v<0){u=-u;v=-v;}
+      Object.assign(q,{line:pts,x:a+(c-a)*t,y:b+(d-b)*t,c:u,s:v,a:Math.atan2(v,u)});
+      return true;
     }
   return false;
 }
 function layStreetNames(W,H,drawLines,details){
   // Where lines, marks and plates are drawn, on a grid of 4 px cells.
-  const cell=4,gw=Math.ceil(W/cell),gh=Math.ceil(H/cell);
+  const cell=2,gw=Math.ceil(W/cell),gh=Math.ceil(H/cell);
   nameGrid??=document.createElement('canvas').getContext('2d',{willReadFrequently:true});
   nameGrid.canvas.width=gw;nameGrid.canvas.height=gh;
   nameGrid.setTransform(gw/W,0,0,gh/H,0,0);
   drawLines(nameGrid);
   const px=nameGrid.getImageData(0,0,gw,gh).data,busy=new Uint8Array(gw*gh);
-  for(let i=0;i<busy.length;i++)if(px[i*4+3]>24)busy[i]=1;
+  for(let i=0;i<busy.length;i++){const o=i*4;if(px[o+3]>40&&Math.min(px[o],px[o+1],px[o+2])<215)busy[i]=1;}
   const block=(l,t,r,b)=>{
     for(let y=Math.max(0,Math.floor(t/cell));y<=Math.min(gh-1,Math.floor(b/cell));y++)
       for(let x=Math.max(0,Math.floor(l/cell));x<=Math.min(gw-1,Math.floor(r/cell));x++)busy[y*gw+x]=1;
@@ -959,11 +963,15 @@ function layStreetNames(W,H,drawLines,details){
       const a=angle>Math.PI/2?angle-Math.PI:angle< -Math.PI/2?angle+Math.PI:angle;
       const short=shortStreet(name);
       return {name:short,key:short.toLowerCase().replaceAll('ё','е'),x,y,c:Math.cos(a),s:Math.sin(a),a,level};
-    }).filter(q=>busAlong(q)&&q.level<3&&q.name.length<34&&!/^\S+-\S*(Каменогорск)/.test(q.name)).sort((a,b)=>a.level-b.level);
+    }).filter(q=>q.level<3&&busAlong(q)&&q.name.length<34&&!/^\S+-\S*(Каменогорск)/.test(q.name)).sort((a,b)=>a.level-b.level);
   }
   const found=[],byName=new Map();
-  for(const q of streetSpots){
-    if(!streetNameOpacity(q.level))break;
+  // A name that was there keeps its side and its gap while the scale changes:
+  // it is laid first, and only moves when its spot is no longer free.
+  const before=new Map(lastNames.map(n=>[n.q,n]));
+  const order=[...lastNames.map(n=>n.q),...streetSpots.filter(q=>!before.has(q))];
+  for(const q of order){
+    if(!streetNameOpacity(q.level))continue;
     const X=(q.x-cx)*scale+W/2,Y=(q.y-cy)*scale+H/2;
     if(X<0||Y<0||X>W||Y>H)continue;
     const same=byName.get(q.key);
@@ -971,25 +979,41 @@ function layStreetNames(W,H,drawLines,details){
     const font=STREET_NAMES[q.level][0],size=parseFloat(font.slice(4)),key=q.level+q.name;
     if(!streetWidths.has(key)){nameGrid.font=font+' system-ui';streetWidths.set(key,nameGrid.measureText(q.name).width);}
     const half=streetWidths.get(key)/2,tall=size*.5+1;
+    // Only where the line runs straight under the whole name: no arcs, no bends.
+    const reach=(half+6)/scale,pts=q.line;let lo=Infinity,hi=-Infinity,bent=false;
+    for(let n=0;n<pts.length;n+=2){
+      const ax=pts[n]-q.x,ay=pts[n+1]-q.y,along=ax*q.c+ay*q.s,off=Math.abs(ay*q.c-ax*q.s);
+      lo=Math.min(lo,along);hi=Math.max(hi,along);
+      if(Math.abs(along)<reach+2/scale&&off>.8/scale)bent=true;
+    }
+    if(bent||lo>-reach||hi<reach)continue;
     const cells=(x,y,grow,visit)=>{
-      for(let u=-half-grow;u<=half+grow;u+=3)for(let v=-tall-grow;v<=tall+grow;v+=3){
+      for(let u=-half-grow;u<=half+grow;u+=2)for(let v=-tall-grow;v<=tall+grow;v+=1.5){
         const i=Math.floor((x+u*q.c-v*q.s)/cell),j=Math.floor((y+u*q.s+v*q.c)/cell);
         if(i<0||j<0||i>=gw||j>=gh)continue;
         if(visit(j*gw+i))return true;
       }
       return false;
     };
-    // Beside its own street, at once past the bus lines that run along it.
-    // Above the line rather than below: below only where the top is taken.
-    const up=q.c>.2?[-1,1]:q.s>0?[1,-1]:[-1,1];
-    for(let off=size*.5+1.5;off<36;off+=2){
-      const side=up.find(k=>!cells(X-q.s*off*k,Y+q.c*off*k,1,n=>busy[n]));
-      if(!side)continue;
-      const x=X-q.s*off*side,y=Y+q.c*off*side;
-      cells(x,y,7,n=>{busy[n]=1;});
-      found.push({q,dx:-q.s*off*side,dy:q.c*off*side});
+    // Right on the edge of the coloured line, above it where that is free.
+    const up=q.c>.2?-1:q.s>0?1:-1,nx=-q.s,ny=q.c,was=before.get(q);
+    const touches=(x,y,k)=>cells(x-nx*k*(tall+1.5),y-ny*k*(tall+1.5),-tall+.5,n=>busy[n]);
+    let best=null;
+    const tryAt=(off,bias)=>{
+      const x=X+nx*off,y=Y+ny*off;
+      if(cells(x,y,.75,n=>busy[n]))return;
+      const k=[1,-1].find(k=>touches(x,y,k));
+      if(!k)return;
+      const cost=Math.abs(off)*.15+(k===-up?0:5)+bias;
+      if(!best||cost<best.cost)best={off,side:k,cost};
+    };
+    if(was)tryAt(was.off,-100);
+    if(!best)for(let off=-34;off<=34;off+=1)tryAt(off,0);
+    if(best){
+      const x=X+nx*best.off,y=Y+ny*best.off;
+      cells(x,y,6,n=>{busy[n]=1;});
+      found.push({q,off:best.off,side:best.side,dx:nx*best.off,dy:ny*best.off});
       if(same)same.push([X,Y]);else byName.set(q.key,[[X,Y]]);
-      break;
     }
   }
   return found;
@@ -999,14 +1023,17 @@ function layStreetNames(W,H,drawLines,details){
 function paintStreetNames(out,pad=0,drawLines=null,details=[]){
   if(!el('showStreetNames').checked||!data.streetLabels||!streetNameOpacity(0))return;
   const W=width+2*pad,H=height+2*pad;
-  if(drawLines)lastNames=layStreetNames(W,H,drawLines,details);
+  if(drawLines){lastNames=layStreetNames(W,H,drawLines,details);namesScale=scale;}
+  // While the wheel turns the names grow and shrink with the map as one picture,
+  // gap and letters alike; they are laid anew once it stops.
+  const f=scale/namesScale;
   out.save();out.textAlign='center';out.textBaseline='middle';out.fillStyle=STREET_INK;
   for(const {q,dx,dy} of lastNames){
     const alpha=streetNameOpacity(q.level);
     if(!alpha)continue;
-    const x=(q.x-cx)*scale+W/2+dx,y=(q.y-cy)*scale+H/2+dy;
+    const x=(q.x-cx)*scale+W/2+dx*f,y=(q.y-cy)*scale+H/2+dy*f;
     if(x< -150||y< -150||x>W+150||y>H+150)continue;
-    out.save();out.translate(x,y);out.rotate(q.a);out.globalAlpha=alpha;
+    out.save();out.translate(x,y);out.rotate(q.a);out.scale(f,f);out.globalAlpha=alpha;
     out.font=STREET_NAMES[q.level][0]+' system-ui';out.fillText(q.name,0,0);out.restore();
   }
   out.restore();
