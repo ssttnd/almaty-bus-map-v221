@@ -695,6 +695,9 @@ main{--rail-x:max(14px,calc(env(safe-area-inset-left) + 8px));--rail-y:max(14px,
   mask-image:var(--fade-v);
   mask-image:var(--fade-v),var(--fade-h);
   mask-composite:intersect;
+  /* A repeated mask put its solid start into the last pixel of the fade:
+     a pale line across the whole map along the edge of the blur. */
+  mask-repeat:no-repeat;
   -webkit-backdrop-filter:blur(var(--blur));
   backdrop-filter:blur(var(--blur));
 }
