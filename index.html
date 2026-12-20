@@ -5033,8 +5033,8 @@ const terminalLabs=new Map();
     const ink=markInk();
     const opacity=terminalFade();
     if(!opacity)return [];
-    const typeBoost=smooth((scale-.48)/.55),font=(10+.9*typeBoost)*ink,rowH=(14+typeBoost)*ink,sidePad=4*ink,gap=1.6*ink;
-    const inset=ink,frameRadius=8*ink,chipRadius=frameRadius-sidePad;
+    const typeBoost=smooth((scale-.48)/.55),font=(10+.9*typeBoost)*ink,rowH=(14+typeBoost)*ink,groupPad=4*ink,gap=1.6*ink;
+    const inset=ink,frameRadius=8*ink,chipRadius=frameRadius-groupPad;
     const position=Object.values(data.palette);
     const individualColors=selected.size>0||el('lanes').checked;
     const color=r=>individualColors?(colors[r]||'#54716b'):ribbonColor(familyByRoute.get(r));
@@ -5079,7 +5079,8 @@ const terminalLabs=new Map();
       const pin=terminalAngles.get(key);
       const priority=[];
       for(let i=0;i<routes.length;i++)for(const c of palette)if(groups.get(c)[i])priority.push(groups.get(c)[i]);
-      const cell=(label,c)=>({label,c,w:context.measureText(label).width+3.6*ink});
+      const single=routes.length===1,sidePad=single?2.65*ink:groupPad;
+      const cell=(label,c)=>({label,c,w:context.measureText(label).width+(single?0:3.6*ink)});
       const g=t.edge!==undefined?G.get(t.edge):null,stub=t.kind==='stub';
       let ref=t.reference;
       if(g){
@@ -5187,7 +5188,7 @@ const terminalLabs=new Map();
               start=end;
             }
           }
-          const rw=2*sidePad+Math.max(...rows.map(widthOf)),rh=rowH*rows.length+2*(sidePad-inset);
+          const rw=2*sidePad+Math.max(...rows.map(widthOf)),rh=single?rowH:rowH*rows.length+2*(sidePad-inset);
           {
             // Fit the shield to the type, never the type to the shield.
             const w=rw,h=rh;
@@ -5235,7 +5236,7 @@ const terminalLabs=new Map();
         const tokens=routes.length===1?[cell(routes[0],color(routes[0]))]:
           [cell(priority[0],color(priority[0])),cell('+'+(routes.length-1))];
         const compact=(routes.length===1?[tokens]:[tokens,[cell('+'+routes.length)]]).map(row=>{
-          const rw=2*sidePad+widthOf(row),rh=rowH+2*(sidePad-inset);
+          const rw=2*sidePad+widthOf(row),rh=single?rowH:rowH+2*(sidePad-inset);
           return {rows:[row],w:rw,h:rh,rw,rh,table:null};
         });
         const choices=[...(wantsFull?fullShapes.values():[]),...(!compactBest?compact:[])];
@@ -5267,7 +5268,7 @@ const terminalLabs=new Map();
       if(!best)continue;
       const {x,y,box,angle,w,h,rows,table,capGap,axis,lateral,leader}=best,shape=new Path2D();
       if(!measureOnly&&!terminalAngles.has(key))terminalAngles.set(key,angle);
-      shape.roundRect(-w/2,-h/2,w,h,Math.min(frameRadius,h/2));
+      shape.roundRect(-w/2,-h/2,w,h,single?4.5*ink:Math.min(frameRadius,h/2));
       const hit=new Path2D();hit.addPath(shape,new DOMMatrix().translate(x,y).rotate(angle*180/Math.PI));
       context.save();context.globalAlpha*=opacity;
       if(leader){
@@ -5295,8 +5296,18 @@ const terminalLabs=new Map();
       context.save();context.translate(x,y);context.rotate(angle);
       context.fillStyle='#fff';context.fill(shape);
       const mono=groups.size===1;
-      context.strokeStyle=mono?tint(palette[0],[118,134,130],.60):'#87928e';
+      context.strokeStyle=mono?palette[0]:'#87928e';
       context.lineWidth=(mono?.9:.8)*ink;context.stroke(shape);
+      // Project the direction to the terminal into the rotated badge.
+      const towardX=-axis[0]*Math.cos(angle)-axis[1]*Math.sin(angle);
+      const towardY=axis[0]*Math.sin(angle)-axis[1]*Math.cos(angle);
+      if(table==='columns'&&towardY>0){
+        rows[0].forEach((_,i)=>{
+          const col=rows.map(row=>row[i]);
+          const aligned=col.filter(cell=>cell.empty).concat(col.filter(cell=>!cell.empty));
+          rows.forEach((row,j)=>row[i]=aligned[j]);
+        });
+      }
       const shown=rows.flat().map(c=>c.label).filter(s=>s&&s[0]!=='+');
       const orient=shown.length>0&&shown.every(s=>/^[0689]+$/.test(s));
       const paintRows=({rows,rw,rh},alpha)=>{
@@ -5305,6 +5316,7 @@ const terminalLabs=new Map();
        const pitch=rowH,frames=[],glyphs=[];
        rows.forEach((row,j)=>{
         let a=-rw/2+sidePad;
+        if(table==='rows'&&towardX>0)a=rw/2-sidePad-widthOf(row);
         const cy=(j-(rows.length-1)/2)*pitch;
         for(let i=0;i<row.length;){
           const start=i,left=a,c=row[i].c;
@@ -6699,7 +6711,7 @@ const terminalLabs=new Map();
     const blocks=[],terminalMarks=[],terminalBars=[],termAlpha=terminalFade();
     // Project actual lane tips onto each terminating run. A through lane
     // breaks the bar, while adjacent terminating bands share their gap.
-    function holdCap(path,w,bars,bands){
+    function holdCap(path,w,bars,bands,half=false){
       const segments=[];
       for(const [a,b] of bars){
         const dx=b[0]-a[0],dy=b[1]-a[1],length=Math.hypot(dx,dy);
@@ -6716,10 +6728,27 @@ const terminalLabs=new Map();
           left=right;
         }
       }
-      terminalBars.push({path,w,segments});
+      terminalBars.push({path,w,segments,half});
     }
-    function drawCap({path,w,segments}){
+    function drawCap({path,w,segments,half}){
       context.save();
+      if(half&&segments.length===1){
+        // The inner end lies on the centreline of a continuing ribbon.
+        // Only the outward end can overhang its lane.
+        const {a,b,color}=segments[0];
+        const dx=b[0]-a[0],dy=b[1]-a[1],length=Math.hypot(dx,dy);
+        const line=(start,end,width,stroke)=>{
+          context.beginPath();
+          context.moveTo(a[0]+start*dx/length,a[1]+start*dy/length);
+          context.lineTo(b[0]+end*dx/length,b[1]+end*dy/length);
+          context.strokeStyle=stroke;context.lineWidth=width;context.stroke();
+        };
+        context.lineCap='butt';
+        line(0,w*.5+.55,w+1.1,'#fff');
+        line(Math.min(.48,length*.3),w*.5,w,color);
+        context.restore();
+        return;
+      }
       context.lineCap='square';
       context.strokeStyle='#fff';context.lineWidth=w+1.35;context.stroke(path);
       context.lineWidth=w;
@@ -6874,7 +6903,7 @@ const terminalLabs=new Map();
           const lane=G.get(t.i)?.lanes.find(l=>l.routes.some(r=>t.routes.includes(r)));
           if(lane)bands.push({point:[t.x,t.y],w:lane.w,color:lane.color});
         }
-        holdCap(path,barW,t.bars,bands);
+        holdCap(path,barW,t.bars,bands,t.half);
         linkPaths.push({path,w:barW+4,routes:t.routes,color:'#173d40',kind:'Конечная'});
         terminalMarks.push(badgeMark(t,terminalBars.length-1));
         blocks.push({x:t.x,y:t.y,edge:t.i,routes:t.routes,bars:t.count,kind:t.kind,hit:t.hit,inside:t.inside,crossed:t.crossed,other:t.other,cuts:(t.cuts||[]).map(c=>c.lane),name:t.name});
