@@ -6978,6 +6978,38 @@ const terminalLabs=new Map();
       narrow.line=laneLine(a,narrow.o[0],narrow.o[1],a.F[0],a.cum.at(-1)-a.F[1],...narrow.transition);
       blueBereg.set(n,{narrow,wide,target});
     }
+    // The orange crossing at Altynsarina/Shalyapina follows one
+    // visible tangent. Absorb the real approach bend before the junction
+    // by meeting that tangent once, rather than weaving between fronts.
+    if(!perRoute)for(const [n,i,ei,j,ej,rs] of diagramLinks){
+      if(!rs.includes('4')||Math.hypot(LG.nodes[n][0]-70447.67,LG.nodes[n][1]-42002.73)>3||ei!==1||ej!==1)continue;
+      const a=G.get(i),b=G.get(j);
+      if(!a||!b||!a.e.ro.includes('119')||a.e.ro.includes('104')||!b.e.ro.includes('104'))continue;
+      const left=a.lanes.find(l=>l.id==='f1'&&l.routes.length===1&&l.routes[0]==='4');
+      const right=b.lanes.find(l=>l.id==='f1'&&l.routes.length===1&&l.routes[0]==='4');
+      if(!left||!right||left.line.length<5)continue;
+      const host=right.line.at(-1),tip=left.line.at(-1),axis=right.dir[1].map(v=>-v);
+      const along=(p,q)=>((p[0]-q[0])*axis[0]+(p[1]-q[1])*axis[1]);
+      const cross=(p,q)=>((p[0]-q[0])*axis[1]-(p[1]-q[1])*axis[0]);
+      if(Math.abs(cross(tip,host))>unit*.7)continue;
+      const goal=host.map((v,k)=>v+axis[k]*along(tip,host));
+      for(let k=left.line.length-3;k>1;k--){
+        const q=left.line[k],p=left.line[k-1],room=along(goal,q);
+        if(room<unit*12)continue;
+        if(room>unit*38)break;
+        const dx=q[0]-p[0],dy=q[1]-p[1],len=Math.hypot(dx,dy);
+        if(len<.1)continue;
+        const den=(dx*axis[1]-dy*axis[0])/len;
+        if(Math.abs(den)<.025)continue;
+        const dist=-cross(q,host)/den;
+        if(dist<unit*1.5||dist>room-unit*2)continue;
+        const corner=[q[0]+dx/len*dist,q[1]+dy/len*dist];
+        if(along(goal,corner)<unit*2)continue;
+        left.line=[...left.line.slice(0,k+1),corner,goal];
+        left.dir[1]=axis;left.shalyapinTangent=true;
+        break;
+      }
+    }
     window.LG_G=G;
     // 3. links inside the nodes
     stats.uturn=0;stats.big=[];stats.arcs=0;stats.clamped=0;stats.bends=0;stats.s=0;stats.bendAt=[];
@@ -7143,6 +7175,12 @@ const terminalLabs=new Map();
         h.pairs.some(q=>q!==p&&!q.secondary&&q.la.id===l.id));
       if(p['hold'+end]||crossing){
         p['hold'+end]=true;p['axisShoulder'+end]=true;
+      }
+    }
+    for(const g of groups)for(const p of g.pairs){
+      if(p.la.shalyapinTangent&&p.lb.routes.includes('4')&&
+         Math.hypot(LG.nodes[g.n][0]-70447.67,LG.nodes[g.n][1]-42002.73)<3){
+        p.direct=true;p.chordLimit=.055;
       }
     }
     for(const g of groups){
@@ -7480,7 +7518,14 @@ const terminalLabs=new Map();
         else if(meet){
           const {X,before,after}=meet, e=before.at(-1),f=after[0];
           const turn=Math.atan2((X[0]-e[0])*(f[1]-X[1])-(X[1]-e[1])*(f[0]-X[0]),(X[0]-e[0])*(f[0]-X[0])+(X[1]-e[1])*(f[1]-X[1]));
-          const reach=p.junction==='X'?0:p.junction==='T'?.65*p.w:
+          // The 59 turn is covered by the crossing before it joins the
+          // blue trunk. Use the short T radius so its arc does not poke
+          // back into the visible inside edge of 37.
+          const node=LG.nodes[ends[p.ka].node];
+          const blueBeregBranch=!perRoute&&p.common.includes('59')&&
+            (p.la.routes.includes('37')||p.lb.routes.includes('37'))&&
+            Math.hypot(node[0]-69952.2,node[1]-42475.82)<3;
+          const reach=p.junction==='X'?0:(blueBeregBranch||p.junction==='T')?.65*p.w:
             Math.min((inner+outside(p))*Math.tan(Math.min(1.2,Math.abs(turn)/2)),
               Math.hypot(X[0]-a[0],X[1]-a[1]),Math.hypot(X[0]-b[0],X[1]-b[1]),
               // Its own extra bend stays outside the curve.
