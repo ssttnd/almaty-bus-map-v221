@@ -913,6 +913,12 @@ const STREET_INK='#a09f99',streetWidths=new Map();
 let streetSpots,nameGrid,lastNames=[],namesScale=1;
 const shortStreet=name=>name.replace(/(^|\s)улица(?=\s|$)/i,'$1ул.').replace(/(^|\s)проспект(?=\s|$)/i,'$1пр.')
   .replace(/(^|\s)микрорайон(?=\s|$)/i,'$1мкр.').replace(/(^|\s)переулок(?=\s|$)/i,'$1пер.').replace('автомобильная дорога','дорога');
+// Letters grow a little as the map comes closer, never shrink on the way in.
+function streetFont(level){
+  const [font]=STREET_NAMES[level],px=parseFloat(font.slice(4));
+  const k=Math.min(1.45,Math.max(.9,Math.pow(scale/.3,.3)));
+  return font.slice(0,4)+(Math.round(px*k*4)/4)+'px';
+}
 function streetNameOpacity(level){
   const t=Math.min(1,Math.max(0,(scale/STREET_NAMES[level][1]-.75)/.25));
   return t*t*(3-2*t);
@@ -976,17 +982,9 @@ function layStreetNames(W,H,drawLines,details){
     if(X<0||Y<0||X>W||Y>H)continue;
     const same=byName.get(q.key);
     if(same?.some(o=>Math.hypot(o[0]-X,o[1]-Y)<430))continue;
-    const font=STREET_NAMES[q.level][0],size=parseFloat(font.slice(4)),key=q.level+q.name;
+    const font=streetFont(q.level),size=parseFloat(font.slice(4)),key=font+q.name;
     if(!streetWidths.has(key)){nameGrid.font=font+' system-ui';streetWidths.set(key,nameGrid.measureText(q.name).width);}
     const half=streetWidths.get(key)/2,tall=size*.5+1;
-    // Only where the line runs straight under the whole name: no arcs, no bends.
-    const reach=(half+6)/scale,pts=q.line;let lo=Infinity,hi=-Infinity,bent=false;
-    for(let n=0;n<pts.length;n+=2){
-      const ax=pts[n]-q.x,ay=pts[n+1]-q.y,along=ax*q.c+ay*q.s,off=Math.abs(ay*q.c-ax*q.s);
-      lo=Math.min(lo,along);hi=Math.max(hi,along);
-      if(Math.abs(along)<reach+2/scale&&off>.8/scale)bent=true;
-    }
-    if(bent||lo>-reach||hi<reach)continue;
     const cells=(x,y,grow,visit)=>{
       for(let u=-half-grow;u<=half+grow;u+=2)for(let v=-tall-grow;v<=tall+grow;v+=1.5){
         const i=Math.floor((x+u*q.c-v*q.s)/cell),j=Math.floor((y+u*q.s+v*q.c)/cell);
@@ -995,20 +993,30 @@ function layStreetNames(W,H,drawLines,details){
       }
       return false;
     };
-    // Right on the edge of the coloured line, above it where that is free.
-    const up=q.c>.2?-1:q.s>0?1:-1,nx=-q.s,ny=q.c,was=before.get(q);
-    const touches=(x,y,k)=>cells(x-nx*k*(tall+1.5),y-ny*k*(tall+1.5),-tall+.5,n=>busy[n]);
-    let best=null;
-    const tryAt=(off,bias)=>{
-      const x=X+nx*off,y=Y+ny*off;
-      if(cells(x,y,.75,n=>busy[n]))return;
-      const k=[1,-1].find(k=>touches(x,y,k));
-      if(!k)return;
-      const cost=Math.abs(off)*.15+(k===-up?0:5)+bias;
-      if(!best||cost<best.cost)best={off,side:k,cost};
+    const up=q.c>.2?-1:q.s>0?1:-1,nx=-q.s*up,ny=q.c*up,ux=q.c,uy=q.s,was=before.get(q);
+    const ink=(x,y)=>{const i=Math.floor(x/cell),j=Math.floor(y/cell);return i>=0&&j>=0&&i<gw&&j<gh&&busy[j*gw+i];};
+    // The whole bundle of lines across the street at a point: its two outer edges.
+    const bundle=along=>{
+      const bx=X+ux*along,by=Y+uy*along;let near=null;
+      for(let t=0;t<=30&&near===null;t+=1)for(const k of [1,-1])if(ink(bx+nx*t*k,by+ny*t*k)){near=t*k;break;}
+      if(near===null)return null;
+      let lo=near,hi=near;
+      for(let gap=0,t=near;t<near+60&&gap<=6;t+=1){if(ink(bx+nx*t,by+ny*t)){hi=t;gap=0;}else gap++;}
+      for(let gap=0,t=near;t>near-60&&gap<=6;t-=1){if(ink(bx+nx*t,by+ny*t)){lo=t;gap=0;}else gap++;}
+      return [lo,hi];
     };
-    if(was)tryAt(was.off,-100);
-    if(!best)for(let off=-34;off<=34;off+=1)tryAt(off,0);
+    // A fixed gap from the outer edge, above the lines where that is free.
+    // The edge has to run straight under the whole name: no arcs, no bends.
+    const marks=[-half+3,-half/2,0,half/2,half-3].map(bundle);
+    if(marks.some(m=>!m))continue;
+    const GAP=2.5;let best=null;
+    for(const k of was?[was.side]:[1,-1]){
+      const edges=marks.map(m=>k>0?m[1]:m[0]);
+      if(Math.max(...edges)-Math.min(...edges)>1.5)continue;
+      const off=edges[2]+k*(GAP+tall+.5),x=X+nx*off,y=Y+ny*off;
+      if(cells(x,y,.5,n=>busy[n]))continue;
+      best={off,side:k};break;
+    }
     if(best){
       const x=X+nx*best.off,y=Y+ny*best.off;
       cells(x,y,6,n=>{busy[n]=1;});
@@ -1019,24 +1027,42 @@ function layStreetNames(W,H,drawLines,details){
   return found;
 }
 // drawLines: paints what is already on the map; without it, as while the wheel
-// turns, the names of the last view simply move along.
+// turns, the names on screen grow and shrink with the map as one picture. A new
+// layout never swaps them at once: a name that stays keeps its place, the ones
+// that leave fade out and the new ones fade in.
+const NAME_FADE=260,nameFades=new Map();
+const fadeNow=(n,t)=>n.from+(n.to-n.from)*Math.min(1,(t-n.t0)/NAME_FADE);
 function paintStreetNames(out,pad=0,drawLines=null,details=[]){
-  if(!el('showStreetNames').checked||!data.streetLabels||!streetNameOpacity(0))return;
+  const t=performance.now();
+  if(!el('showStreetNames').checked||!data.streetLabels){nameFades.clear();return false;}
   const W=width+2*pad,H=height+2*pad;
-  if(drawLines){lastNames=layStreetNames(W,H,drawLines,details);namesScale=scale;}
-  // While the wheel turns the names grow and shrink with the map as one picture,
-  // gap and letters alike; they are laid anew once it stops.
-  const f=scale/namesScale;
+  if(drawLines){
+    lastNames=layStreetNames(W,H,drawLines,details);namesScale=scale;
+    const now=new Set();
+    for(const n of lastNames){
+      now.add(n.q);const was=nameFades.get(n.q);
+      const moved=was&&(Math.abs(was.dx*scale/was.sc-n.dx)>2||Math.abs(was.dy*scale/was.sc-n.dy)>2);
+      if(was&&!moved){was.sc=scale;was.dx=n.dx;was.dy=n.dy;was.font=streetFont(n.q.level);if(was.to!==1)Object.assign(was,{from:fadeNow(was,t),to:1,t0:t});continue;}
+      if(was)nameFades.set({},{...was,from:fadeNow(was,t),to:0,t0:t});
+      nameFades.set(n.q,{q:n.q,dx:n.dx,dy:n.dy,sc:scale,font:streetFont(n.q.level),from:0,to:1,t0:t});
+    }
+    for(const [key,n] of nameFades)if(!now.has(key)&&n.to!==0)Object.assign(n,{from:fadeNow(n,t),to:0,t0:t});
+  }
+  let moving=false;
   out.save();out.textAlign='center';out.textBaseline='middle';out.fillStyle=STREET_INK;
-  for(const {q,dx,dy} of lastNames){
-    const alpha=streetNameOpacity(q.level);
-    if(!alpha)continue;
-    const x=(q.x-cx)*scale+W/2+dx*f,y=(q.y-cy)*scale+H/2+dy*f;
+  for(const [key,n] of nameFades){
+    const fade=fadeNow(n,t);
+    if(t-n.t0<NAME_FADE)moving=true;
+    else if(!n.to){nameFades.delete(key);continue;}
+    const q=n.q,alpha=streetNameOpacity(q.level)*fade,f=scale/n.sc;
+    if(alpha<.01)continue;
+    const x=(q.x-cx)*scale+W/2+n.dx*f,y=(q.y-cy)*scale+H/2+n.dy*f;
     if(x< -150||y< -150||x>W+150||y>H+150)continue;
     out.save();out.translate(x,y);out.rotate(q.a);out.scale(f,f);out.globalAlpha=alpha;
-    out.font=STREET_NAMES[q.level][0]+' system-ui';out.fillText(q.name,0,0);out.restore();
+    out.font=n.font+' system-ui';out.fillText(q.name,0,0);out.restore();
   }
   out.restore();
+  return moving;
 }
 
 // Axis graph view: only the simplified street axes, their nodes and the
@@ -3105,7 +3131,7 @@ function savedPath(row){
   if(!row.path){row.path=buildPath(row[4]);row[4]=null;}
   return row.path;
 }
-let staticCanvas,staticStamp,panSurface;
+let staticCanvas,staticStamp,panSurface,lineSurface,nameSurface,namesMoving=false;
 function paintPackedVectors(target){
   if(!staticMode())return false;
   const rows=vectorSets.get(vectorKey());
@@ -3182,9 +3208,18 @@ function paintPackedVectors(target){
         }
       }
     }
-    paintStreetNames(ink,pad,zoomTimer?null:g=>g.drawImage(staticCanvas,0,0,W,H),marks);
-    ink.drawImage(staticCanvas,0,0,W,H);
+    // The names have a layer of their own between the base and the lines, so
+    // that they can fade in and out without repainting the map.
+    lineSurface??=document.createElement('canvas');nameSurface??=document.createElement('canvas');
+    for(const c of [lineSurface,nameSurface]){if(c.width!==pw)c.width=pw;if(c.height!==ph)c.height=ph;}
+    const top=lineSurface.getContext('2d');
+    top.setTransform(1,0,0,1,0,0);top.clearRect(0,0,pw,ph);top.setTransform(ratio,0,0,ratio,0,0);
+    const names=nameSurface.getContext('2d');
+    names.setTransform(1,0,0,1,0,0);names.clearRect(0,0,pw,ph);names.setTransform(ratio,0,0,ratio,0,0);
+    namesMoving=paintStreetNames(names,pad,zoomTimer?null:g=>g.drawImage(staticCanvas,0,0,W,H),marks);
+    top.drawImage(staticCanvas,0,0,W,H);
     if(detail){
+      const ink=top;
       ink.save();ink.setTransform(ratio*k,0,0,ratio*k,ratio*tx,ratio*ty);
       ink.globalAlpha=.4+.6*ramp(.085,.1);
       paintPackedDetails(ink,rows.details,x,y,dx,dy,k);
@@ -3219,7 +3254,16 @@ function paintPackedVectors(target){
   target.save();target.setTransform(1,0,0,1,0,0);
   const sx=Math.round((panSurface.pad+(cx-panSurface.x)*scale)*ratio);
   const sy=Math.round((panSurface.pad+(cy-panSurface.y)*scale)*ratio);
-  target.drawImage(panSurface,sx,sy,canvas.width,canvas.height,0,0,canvas.width,canvas.height);
+  if(namesMoving&&nameSurface){
+    // Only the names layer is repainted while names fade, around the same centre.
+    const names=nameSurface.getContext('2d'),[ox,oy]=[cx,cy];
+    names.setTransform(1,0,0,1,0,0);names.clearRect(0,0,nameSurface.width,nameSurface.height);names.setTransform(ratio,0,0,ratio,0,0);
+    cx=panSurface.x;cy=panSurface.y;
+    try{namesMoving=paintStreetNames(names,panSurface.pad);}finally{cx=ox;cy=oy;}
+  }
+  for(const layer of [panSurface,nameSurface,lineSurface])
+    if(layer)target.drawImage(layer,sx,sy,canvas.width,canvas.height,0,0,canvas.width,canvas.height);
+  if(namesMoving)render();
   target.restore();
   return true;
 }
