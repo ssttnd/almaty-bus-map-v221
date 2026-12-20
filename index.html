@@ -1126,8 +1126,10 @@ let shownTier=null;
 function nameTier(){let t=0;for(let i=0;i<NAME_TIERS.length;i++)if(scale>=NAME_TIERS[i]*.999)t=i;return t;}
 // Every step starts as the top one does at .5: letters the size of the names
 // on the plates there, laid out for that start, then growing with the map.
+// On every step the letters are as large as the names on the plates at that
+// scale and grow with the map as they do, so a step changes only the spots.
 function tierFont(level,tier){
-  return STREET_NAMES[level][0].slice(0,4)+(PLATE_NAME_PX*NAME_TIERS[NAME_TIERS.length-1]/MAP_LOCK).toFixed(2)+'px';
+  return STREET_NAMES[level][0].slice(0,4)+(PLATE_NAME_PX*NAME_TIERS[tier]/MAP_LOCK).toFixed(2)+'px';
 }
 const fadeAt=(f,t)=>f.from+(f.to-f.from)*Math.min(1,(t-f.t0)/NAME_FADE);
 // Names are laid once per piece of the map and per step of the scale, in map
