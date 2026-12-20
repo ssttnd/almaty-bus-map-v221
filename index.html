@@ -975,7 +975,9 @@ function straightPiece(q){
   }
   const l0=Math.hypot(pts[best]-pts[best-2],pts[best+1]-pts[best-1])||1;
   let ux=(pts[best]-pts[best-2])/l0,uy=(pts[best+1]-pts[best-1])/l0;
-  const ok=(x0,y0,x1,y1,k)=>{const l=Math.hypot(x1-x0,y1-y0);return l<1||((x1-x0)*ux+(y1-y0)*uy)*k/l>.9994;};
+  // Straight on: each next point goes the same way and stays on the axis
+  // through the street's point, never more than 10 m off it.
+  const ok=(x0,y0,x1,y1,k)=>{const l=Math.hypot(x1-x0,y1-y0);return Math.abs((x1-q.x)*uy-(y1-q.y)*ux)<10&&(l<1||((x1-x0)*ux+(y1-y0)*uy)*k/l>.9994);};
   // Walk one way (k=1 along u, -1 against): returns the far point and the junctions passed.
   const walk=k=>{
     let line=pts,i=k>0?best:best-2,step=k>0?2:-2,cuts=[];
@@ -1005,7 +1007,7 @@ function straightPiece(q){
   q.seg={mx,my,len,ux,uy,pieces,key:ends.join(',')};
   return q.seg;
 }
-function layStreetNames(W,H,drawLines,details,tier,placed,M){
+function layStreetNames(W,H,drawLines,details,tier,placed,M,prior=[]){
   // Where lines, marks and plates are drawn, on a grid of 4 px cells.
   const cell=2,gw=Math.ceil(W/cell),gh=Math.ceil(H/cell);
   nameGrid??=document.createElement('canvas').getContext('2d',{willReadFrequently:true});
@@ -1041,9 +1043,10 @@ function layStreetNames(W,H,drawLines,details,tier,placed,M){
     return false;
   };
   const byName=new Map();
-  for(const [q,spots] of placed)if(spots)for(const at of spots){
-    const [x,y]=screenOf(at.x,at.y),[half,tall]=sizeOf(q);
-    box(q,x,y,half,tall,6,n=>{busy[n]=1;});
+  // Names laid before, at a smaller scale of this step, stay where they are.
+  for(const [q,at] of prior){
+    const [half,tall]=sizeOf(q),[ex,ey]=screenOf(at.x,at.y),x=ex+at.nx*(5+tall+.5),y=ey+at.ny*(5+tall+.5);
+    box(q,x,y,half,tall,6,n=>{busy[n]=2;});
     if(!byName.has(q.key))byName.set(q.key,[]);
     byName.get(q.key).push([x,y]);
   }
@@ -1118,7 +1121,7 @@ function layStreetNames(W,H,drawLines,details,tier,placed,M){
 // and its place on the map. At a step the old set fades out and the new one in.
 // From .5 on in one set, sized as the names on the plates (6.04 px at
 // MAP_LOCK) and growing with the map just as they do; further out, steps of x1.7.
-const NAME_TIERS=[.5/36,.5/6,.5],PLATE_NAME_PX=6.04,NAME_FADE=280,namesAt=new Map(),tierFades=new Map();
+const NAME_TIERS=[.5/16,.5/8,.5/4,.5/2,.5],PLATE_NAME_PX=6.04,NAME_FADE=280,namesAt=new Map(),tierFades=new Map();
 let shownTier=null;
 function nameTier(){let t=0;for(let i=0;i<NAME_TIERS.length;i++)if(scale>=NAME_TIERS[i]*.999)t=i;return t;}
 // Every step starts as the top one does at .5: letters the size of the names
@@ -1132,16 +1135,34 @@ const fadeAt=(f,t)=>f.from+(f.to-f.from)*Math.min(1,(t-f.t0)/NAME_FADE);
 // same names on the same spots. Within a step the letters grow and shrink with
 // the map; at the next step the old set fades out and the next one in.
 const NAME_TILE=1024,NAME_MARGIN=170,nameTiles=new Map();
-function nameTile(tier,i,j){
-  const vk=vectorKey(),key=vk+'|'+tier+'|'+i+'|'+j;
+// A step below .5 spans x6 of the scale. Its names are laid at its start;
+// at x2 and x4 more are laid in the room that opened, around the ones there.
+const subsOf=tier=>1;
+const subRef=(tier,sub)=>NAME_TIERS[tier]*2**sub;
+function tileRange(ref,x0,y0,x1,y1){
+  const side=NAME_TILE/ref,list=[];
+  for(let j=Math.floor(y0/side);j<=Math.floor(y1/side);j++)for(let i=Math.floor(x0/side);i<=Math.floor(x1/side);i++)list.push([i,j]);
+  return list;
+}
+function nameTile(tier,i,j,sub=0){
+  const vk=vectorKey(),key=vk+'|'+tier+'|'+sub+'|'+i+'|'+j;
   if(nameTiles.has(key))return nameTiles.get(key);
-  const ref=NAME_TIERS[tier],side=NAME_TILE/ref,W=NAME_TILE+2*NAME_MARGIN;
+  const ref=subRef(tier,sub),side=NAME_TILE/ref,W=NAME_TILE+2*NAME_MARGIN;
+  const prior=[];
+  for(let k=0;k<sub;k++){
+    const m=NAME_MARGIN/ref+600/subRef(tier,k);
+    for(const [a,b] of tileRange(subRef(tier,k),i*side-m,j*side-m,(i+1)*side+m,(j+1)*side+m)){
+      const got=nameTile(tier,a,b,k);
+      if(!got)return null;
+      for(const [q,spots] of got)if(spots)for(const at of spots)prior.push([q,at]);
+    }
+  }
   const keep=[cx,cy,scale];
   cx=(i+.5)*side;cy=(j+.5)*side;scale=ref;
   let placed=null;
   try{
     const marks=[];let drawn=false;
-    const found=layStreetNames(W,W,g=>{drawn=namesTileInk(g,W,W,marks);},marks,tier,new Map(),NAME_MARGIN);
+    const found=layStreetNames(W,W,g=>{drawn=namesTileInk(g,W,W,marks);},marks,tier,new Map(),NAME_MARGIN,prior);
     if(drawn)placed=found;
   }finally{[cx,cy,scale]=keep;}
   if(placed)nameTiles.set(key,placed);
@@ -1151,8 +1172,8 @@ function paintStreetNames(out,pad=0){
   const t=performance.now();
   if(!el('showStreetNames').checked||!data.streetLabels){tierFades.clear();shownTier=null;return false;}
   const W=width+2*pad,H=height+2*pad;
-  const tilesOf=tier=>{
-    const side=NAME_TILE/NAME_TIERS[tier],m=300/NAME_TIERS[tier];
+  const tilesOf=(tier,sub=0)=>{
+    const ref=subRef(tier,sub),side=NAME_TILE/ref,m=300/ref;
     const i0=Math.floor((cx-W/2/scale-m)/side),i1=Math.floor((cx+W/2/scale+m)/side);
     const j0=Math.floor((cy-H/2/scale-m)/side),j1=Math.floor((cy+H/2/scale+m)/side);
     const list=[];for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++)list.push([i,j]);
@@ -1164,7 +1185,7 @@ function paintStreetNames(out,pad=0){
   const ready=tier=>{
     let all=true;
     for(const [i,j] of tilesOf(tier)){
-      const key=vectorKey()+'|'+tier+'|'+i+'|'+j;
+      const key=vectorKey()+'|'+tier+'|0|'+i+'|'+j;
       if(nameTiles.has(key))continue;
       if(budget>0){budget--;if(nameTile(tier,i,j))continue;}
       all=false;
@@ -1187,11 +1208,18 @@ function paintStreetNames(out,pad=0){
     if(t-f.t0<NAME_FADE)moving=true;
     else if(!f.to){tierFades.delete(tier);continue;}
     if(step<.01)continue;
-    // Below .5 a name keeps its spot on the map but not its size: the letters
-    // stay as they were laid until the next step. From .5 on they grow as plates do.
-    const ref=NAME_TIERS[tier],grow=tier===NAME_TIERS.length-1?scale/ref:1,apart=400/ref,seen=new Map();
-    for(const [i,j] of tilesOf(tier)){
-      const placed=nameTiles.get(vectorKey()+'|'+tier+'|'+i+'|'+j);
+    // On every step a name keeps its spot on the map and grows with it, as the
+    // plates do; at the next step the set is laid anew.
+    const ref=NAME_TIERS[tier],grow=scale/ref,seen=new Map();
+    for(let sub=0;sub<subsOf(tier);sub++){
+    // The names of x2 and x4 come in as the map grows past those scales.
+    const at2=subRef(tier,sub),rise=sub?Math.min(1,Math.max(0,(scale/at2-.92)/.12)):1;
+    if(rise<=0)continue;
+    const apart=400/at2;
+    for(const [i,j] of tilesOf(tier,sub)){
+      const key=vectorKey()+'|'+tier+'|'+sub+'|'+i+'|'+j;
+      if(sub&&!nameTiles.has(key)){if(budget>0){budget--;nameTile(tier,i,j,sub);}if(!nameTiles.has(key)){moving=true;continue;}}
+      const placed=nameTiles.get(key);
       if(!placed)continue;
       for(const [q,spots] of placed)if(spots)for(const at of spots){
         // The same name from the next piece only far from this one.
@@ -1201,12 +1229,13 @@ function paintStreetNames(out,pad=0){
         const font=tierFont(q.level,tier),px=parseFloat(font.slice(4))*grow,lift=3+px*.5+1;
         const x=(at.x-cx)*scale+W/2+at.nx*lift,y=(at.y-cy)*scale+H/2+at.ny*lift;
         if(x< -150||y< -150||x>W+150||y>H+150)continue;
-        const alpha=streetNameOpacity(q.level)*step;
+        const alpha=streetNameOpacity(q.level)*step*rise*rise*(3-2*rise);
         if(alpha<.01)continue;
         out.save();out.translate(x,y);out.rotate(at.a);out.globalAlpha=alpha;
         out.font=font.slice(0,4)+px.toFixed(2)+'px system-ui';
         out.fillText(q.name,0,0);out.restore();
       }
+    }
     }
   }
   out.restore();
