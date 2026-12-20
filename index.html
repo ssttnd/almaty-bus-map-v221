@@ -791,13 +791,26 @@ main{--rail-x:max(14px,calc(env(safe-area-inset-left) + 8px));--rail-y:max(14px,
 
 /* A map hint must use its own ink; body also hosts light-on-dark UI. */
 #hint{z-index:7;background:#fbfcf9f5;color:#2d3330;-webkit-text-fill-color:currentColor;
- border:1px solid #4f615878;border-radius:8px;padding:7px 10px;font-size:13px;
+ border:1px solid #4f615878;border-radius:13px;padding:8px;font-size:13px;
  font-weight:650;line-height:1.35;box-shadow:0 3px 12px #1a292432}
 @media(forced-colors:active){#hint{color:CanvasText;background:Canvas;border-color:CanvasText}}
 #mapPanel #details h2{margin-right:0}
 #hint[data-interactive]{pointer-events:auto;max-width:min(372px,calc(100% - 12px))}
-#hint .stop-chips{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:5px;font-size:12px;font-weight:550}
-#hint .stop-chips strong{min-width:26px;box-sizing:border-box;text-align:center;border-radius:5px;padding:2px 6px;font-weight:700;-webkit-text-fill-color:currentColor;forced-color-adjust:none}
+/* One look for a route number wherever it stands. */
+#hint .chip,#results .chip,#mapPanel #details .chip,#mapPanel #routeList .chip{box-sizing:border-box;border:0;border-radius:5px;
+ background:var(--color);color:var(--chip-ink);-webkit-text-fill-color:currentColor;font-weight:700;text-align:center;forced-color-adjust:none}
+#hint .chip,#results .chip,#mapPanel #details .chip{display:inline-block;flex:none;min-width:20px;min-height:0;padding:1px 4px;font-size:12px;line-height:16px;vertical-align:baseline}
+#mapPanel #details button.chip{min-width:34px;padding:4px 4px;font-size:13px}
+#mapPanel #details h2 .chip{font-size:inherit;line-height:1.3}
+#mapPanel #routeList .chip{min-height:34px;padding:4px;font-size:14px}
+#mapPanel #routeList,#mapPanel #details .toolbar{gap:5px}
+#mapPanel button.chip:hover{filter:brightness(1.08)}
+#mapPanel #routeList .chip[aria-pressed=true],#mapPanel #details .chip[aria-pressed=true]{background:var(--color);color:var(--chip-ink);box-shadow:0 0 0 2px #fff,0 0 0 4px #26332e}
+#mapPanel #details .route-rows{list-style:none;margin:8px 0;padding:2px;display:grid;gap:8px;font-size:13px;line-height:1.35}
+#mapPanel #details .route-rows li{display:grid;grid-template-columns:auto 1fr;gap:8px;align-items:start}
+#mapPanel #details .route-rows span{padding-top:3px}
+@media(pointer:coarse){#mapPanel #routeList .chip,#mapPanel #details button.chip{min-height:44px;min-width:44px}#mapPanel #details .route-rows li{align-items:center}#mapPanel #details .route-rows span{padding-top:0}}
+#hint .stop-chips,#results .stop-chips{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:5px;font-size:12px;font-weight:550}
 #hint .stop-chips span{flex:1;min-width:90px}
 #hint .stop-one-way-note{margin-top:8px;padding-top:7px;border-top:1px solid #4f615833;color:#4a524d;font-size:12px;font-weight:550}
 #hint .stop-one-way{display:flex;align-items:flex-start;gap:7px}
@@ -805,7 +818,7 @@ main{--rail-x:max(14px,calc(env(safe-area-inset-left) + 8px));--rail-y:max(14px,
 #hint .stop-one-way svg{flex:none;width:21px;height:21px;margin-top:5px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
 #hint .stop-one-way-routes{flex:1}
 #hint .stop-route-action,#mapPanel #details .stop-route-action{
-  display:block;margin:6px 0 0;padding:5px 9px;min-height:32px;border-radius:9px;
+  display:block;margin:6px 0 0;padding:5px 9px;min-height:32px;border-radius:5px;
   font:700 12px/1.25 Manrope,system-ui,sans-serif;white-space:normal;text-align:left;
   color:#202923;background:#fff;border:1px solid #57665d55;cursor:pointer
 }
@@ -1251,6 +1264,18 @@ function button(value,action) {
   node.onclick=action;
   return node;
 }
+// Dark or white digits, whichever reads better on a line colour.
+function inkOn(color){
+  const [r,g,b]=[1,3,5].map(i=>parseInt(color.slice(i,i+2),16));
+  return (r*299+g*587+b*114)/1000>165?'#1f2a27':'#fff';
+}
+// The one look of a route number: its line's colour, see .chip.
+function paintChip(node,route){
+  const color=colors[route]||'#68736d';
+  node.classList.add('chip');
+  node.style.setProperty('--color',color);node.style.setProperty('--chip-ink',inkOn(color));
+  return node;
+}
 function routeButton(route) {
   const node=button(route,event=>{
     toggle(route,event.shiftKey);
@@ -1259,8 +1284,7 @@ function routeButton(route) {
       list();fit(true);
     }
   });
-  node.className='chip';
-  node.style.setProperty('--color',colors[route]);
+  paintChip(node,route);
   node.setAttribute('aria-pressed',selected.has(route));
   node.title=data.routes[route].join(' → ');
   return node;
@@ -1283,7 +1307,7 @@ function list() {
         el('showAxes').checked=false;el('search').value=''; activeStop=adaptiveStopForRaw(stop); activeRibbon=pinned=null;
         cx=activeStop[0];cy=activeStop[1];scale=Math.max(scale,.42);list();details();render();
       });
-      item.append(text('small',stop[3].join(' · ')));results.append(item);
+      item.append(routeChips(stop[3]));results.append(item);
     }
   }
   if(q&&!routes.length&&!results.childElementCount) results.append(text('p',q.length<2?'Введите ещё одну букву':'Ничего не найдено'));
@@ -1344,12 +1368,16 @@ function details() {
       return;
     }
     if(activeStop.terminus){
-      const routes=text('ul','');routes.className='terminusList';
+      const routes=text('ul','');
       for(const r of activeStop[3]){
         const roles=[...activeStop.terminus.byRoute.get(r).values()];
-        routes.append(text('li',r+' · '+roles.map(x=>x.end+': '+x.name).join(' / ')));
+        const li=text('li','');
+        li.append(data.routes[r]?routeButton(r):routeChip(r),text('span',roles.map(x=>x.end+': '+x.name).join(' / ')));
+        routes.append(li);
       }
-      panel.append(routes);
+      routes.className='route-rows';
+      panel.append(routes,stopRouteAction(activeStop));
+      return;
     }
     const controls=text('div',''); controls.className='toolbar';
     for (const r of activeStop[3]) if(data.routes[r]) controls.append(routeButton(r));
@@ -1371,7 +1399,7 @@ function details() {
     panel.append(controls);
   }
   if(!focus) return;
-  panel.append(text('h2','№ '+focus+' · '+data.routes[focus].join(' — ')));
+  const title=text('h2','');title.append(routeChip(focus),' '+data.routes[focus].join(' — '));panel.append(title);
   if(el('showTermini').checked&&terminiByRoute.has(focus)){
     const ends=text('ul','');ends.className='terminusList';
     for(const t of terminiByRoute.get(focus)){
@@ -1944,7 +1972,7 @@ function adaptiveStopForRaw(stop){
 function adaptiveStopDetails(panel,station){
   const {directions}=data.adaptiveStops;
   function directionList(ids){
-    const rows=new Map(), list=text('ul','');
+    const rows=new Map(), list=text('ul','');list.className='route-rows';
     for(const i of ids){
       const [route,key]=directions[i], stops=data.directions[route][key];
       const label=stops.length?stops[0][1]+' → '+stops.at(-1)[1]:'Направление '+key;
@@ -1953,7 +1981,7 @@ function adaptiveStopDetails(panel,station){
     }
     for(const [route,labels] of [...rows].sort(([a],[b])=>byNumber(a,b))){
       const li=text('li','');
-      li.append(routeButton(route),document.createTextNode(' '+labels.join(' · ')));
+      li.append(routeButton(route),text('span',labels.join(' · ')));
       list.append(li);
     }
     return list;
@@ -3067,13 +3095,7 @@ function fitMapHint(hint,x,y){
   hint.style.left=Math.max(5,Math.min(x+12,width-hint.offsetWidth-5))+'px';
   hint.style.top=Math.max(3,y-hint.offsetHeight-8)+'px';
 }
-function routeChip(route){
-  const chip=text('strong',route),color=colors[route]||'#68736d';
-  const [r,g,b]=[1,3,5].map(i=>parseInt(color.slice(i,i+2),16));
-  chip.style.background=color;
-  chip.style.color=(r*299+g*587+b*114)/1000>165?'#1f2a27':'#fff';
-  return chip;
-}
+const routeChip=route=>paintChip(text('strong',route),route);
 function routeChips(routes){
   const order=Object.values(data.palette),rank=r=>{const i=order.indexOf(colors[r]);return i<0?order.length:i;};
   const row=document.createElement('div');row.className='stop-chips';
@@ -3169,7 +3191,7 @@ canvas.addEventListener('pointermove',e=>{
   const terminal=hitRibbon(e.offsetX,e.offsetY,'Конечная');
   canvas.style.cursor=terminal?'pointer':'grab';
   if(!terminal){hideMapHint();return;}
-  hint.textContent=(terminal.terminalName||'Конечная')+' · '+[...terminal.routes].sort(byNumber).join(', ');
+  hint.replaceChildren(text('div',terminal.terminalName||'Конечная'),routeChips([...terminal.routes]));
   hint.style.display='block';fitMapHint(hint,e.offsetX,e.offsetY);
 });
 canvas.addEventListener('pointerleave',()=>{
@@ -5820,7 +5842,7 @@ function initSchematicRenderer(){
   function markInk(){
     return .48+.34*smooth((scale-.14)/.41);
   }
-  function fillTerminalGroups(context,frames,radius,tinted,columns){
+  function fillTerminalGroups(context,frames,radius,columns){
     const groups=new Map();
     for(const f of frames){
       if(!groups.has(f.c))groups.set(f.c,[]);
@@ -5842,7 +5864,7 @@ function initSchematicRenderer(){
         }
       }
       for(const run of runs.values())monoBox(path,run);
-      context.fillStyle=tinted(color);context.fill(path);
+      context.fillStyle=color;context.fill(path);
     }
   }
 
@@ -5962,18 +5984,10 @@ const terminalLabs=new Map();
     const opacity=transitDetailOpacity();
     if(!opacity)return [];
     const typeBoost=smooth((scale-.48)/.55),font=(10+.9*typeBoost)*ink,rowH=(14+typeBoost)*ink,groupPad=4*ink;
-    const chipPad=2.25*ink,frameRadius=8*ink,chipRadius=frameRadius-groupPad;
+    const chipPad=2.25*ink,chipRadius=3*ink,frameRadius=chipRadius+groupPad;
     const position=Object.values(data.palette);
     const individualColors=selected.size>0||el('lanes').checked;
     const color=r=>individualColors?(colors[r]||'#54716b'):ribbonColor(familyByRoute.get(r));
-    // Keep the line hue, but give neighbouring chips similar brightness.
-    const chipTint=c=>{
-      const rgb=[1,3,5].map(i=>parseInt(c.slice(i,i+2),16));
-      const span=Math.max(...rgb)-Math.min(...rgb);
-      const light=.213*rgb[0]+.715*rgb[1]+.072*rgb[2];
-      const gain=Math.min(.18,29/Math.max(1,span),(255-230)/Math.max(1,Math.max(...rgb)-light));
-      return 'rgb('+rgb.map(x=>Math.round(230+(x-light)*gain)).join(',')+')';
-    };
     const rect=(x,y,w,h)=>[x-w/2,y-h/2,x+w/2,y+h/2];
     const upright=a=>a>Math.PI/2?a-Math.PI:a< -Math.PI/2?a+Math.PI:a;
     const overlaps=(a,b)=>a[0]<b[2]&&a[2]>b[0]&&a[1]<b[3]&&a[3]>b[1];
@@ -6432,8 +6446,10 @@ const terminalLabs=new Map();
 
       }
       context.save();context.translate(px,py);context.rotate(angle);
-      context.fillStyle='#fff';context.fill(shape);
-      context.strokeStyle=mono?palette[0]:'#87928e';
+      // A plaque of one line without a title is itself the chip.
+      const solid=mono&&!frame.headline;
+      context.fillStyle=solid?palette[0]:'#fff';context.fill(shape);
+      context.strokeStyle=solid?'#fff':mono?palette[0]:'#87928e';
       context.lineWidth=(mono?.9:.8)*ink;context.stroke(shape);
       const tintedMono=mono&&Boolean(frame.headline);
       // A side-by-side title and number share a typographic baseline.
@@ -6490,9 +6506,9 @@ const terminalLabs=new Map();
            if(glyph)glyph.tx=center;
          }
        }
-       fillTerminalGroups(context,frames,chipRadius,chipTint,table==='columns');
+       fillTerminalGroups(context,frames,chipRadius,table==='columns');
        for(const {token,tx,cy,c} of glyphs){
-         context.fillStyle=c?'#22293a':'#657185';
+         context.fillStyle=solid?inkOn(palette[0]):c?inkOn(c):'#657185';
          // Center the ink within the chip, not the font's em box.
          const textX=tx+(token.dx??0),textY=cy+((!mono||tintedMono)?token.inkDY??0:token.dy??0);
          context.fillText(token.label,textX,textY);
