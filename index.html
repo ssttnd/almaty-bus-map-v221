@@ -1785,7 +1785,7 @@ function stationsBesideStubs(list){
   const serves=(item,block)=>item[3].some(r=>block.routes.includes(r));
   for(const block of blocks){
     if(!block.roots?.length)continue;
-    const roots=block.roots.map(p=>p.map(v=>v/scale));
+    const roots=block.roots;
     const near=[];
     for(const item of list){
       if(replaced.has(item)||!serves(item,block))continue;
@@ -1801,7 +1801,8 @@ function stationsBesideStubs(list){
     near.sort((a,b)=>Math.round((toCross.get(a)-toCross.get(b))/5)||b.station.service.size-a.station.service.size||b[3].length-a[3].length||a[0]-b[0]||a[1]-b[1]);
     const base=near[0],{tx,ty}=base.station;
     const along=p=>(p[0]-base[0])*tx+(p[1]-base[1])*ty,aside=p=>Math.abs((p[1]-base[1])*tx-(p[0]-base[0])*ty);
-    const members=near.filter(item=>item===base||(Math.abs(item.station.tx*tx+item.station.ty*ty)>.9&&aside(item)<30&&
+    // Neighbouring stops of their own stay: one stop spans a block's setbacks at most.
+    const members=near.filter(item=>item===base||(Math.abs(along(item))<=(item[2]===base[2]?150:110)&&Math.abs(item.station.tx*tx+item.station.ty*ty)>.9&&aside(item)<30&&
       !crossroads.some(n=>aside(n)<20&&along(n)*Math.sign(along(item))>0&&Math.abs(along(n))<Math.abs(along(item)))));
     let one=base;
     if(members.length>1){
@@ -7105,7 +7106,7 @@ const terminalLabs=new Map();
         holdCap(path,barW,t.bars,bands,t.half);
         linkPaths.push({path,w:barW+4,routes:t.routes,color:'#173d40',kind:'Конечная'});
         terminalMarks.push(badgeMark(t,terminalBars.length-1));
-        blocks.push({x:t.x,y:t.y,edge:t.i,roots:t.branches.map(b=>b.line[0]),opacity:el('showTerminalBadges').checked?termAlpha:0,routes:t.routes,bars:t.count,kind:t.kind,hit:t.hit,inside:t.inside,crossed:t.crossed,other:t.other,cuts:(t.cuts||[]).map(c=>c.lane),name:t.name});
+        blocks.push({x:t.x,y:t.y,edge:t.i,roots:(t.branches.length?t.branches.map(b=>b.line[0]):[[t.x,t.y]]).map(p=>p.map(v=>v/scale)),opacity:el('showTerminalBadges').checked?termAlpha:0,routes:t.routes,bars:t.count,kind:t.kind,hit:t.hit,inside:t.inside,crossed:t.crossed,other:t.other,cuts:(t.cuts||[]).map(c=>c.lane),name:t.name});
 
       }
     }
