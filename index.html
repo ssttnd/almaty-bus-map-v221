@@ -910,7 +910,7 @@ const STREET_NAMES=[ // px, full from this scale
   ['600 10px',.075],['500 9px',.17],['500 8.5px',.4]
 ];
 const STREET_INK='#a09f99',streetWidths=new Map();
-let streetSpots,nameGrid,lastNames=[],namesScale=1;
+let streetSpots,nameGrid;
 const shortStreet=name=>name.replace(/(^|\s)улица(?=\s|$)/i,'$1ул.').replace(/(^|\s)проспект(?=\s|$)/i,'$1пр.')
   .replace(/(^|\s)микрорайон(?=\s|$)/i,'$1мкр.').replace(/(^|\s)переулок(?=\s|$)/i,'$1пер.').replace('автомобильная дорога','дорога');
 // Letters grow a little as the map comes closer, never shrink on the way in.
@@ -971,95 +971,139 @@ function layStreetNames(W,H,drawLines,details){
       return {name:short,key:short.toLowerCase().replaceAll('ё','е'),x,y,c:Math.cos(a),s:Math.sin(a),a,level};
     }).filter(q=>q.level<3&&busAlong(q)&&q.name.length<34&&!/^\S+-\S*(Каменогорск)/.test(q.name)).sort((a,b)=>a.level-b.level);
   }
-  const found=[],byName=new Map();
-  // A name that was there keeps its side and its gap while the scale changes:
-  // it is laid first, and only moves when its spot is no longer free.
-  const before=new Map(lastNames.map(n=>[n.q,n]));
-  const order=[...lastNames.map(n=>n.q),...streetSpots.filter(q=>!before.has(q))];
-  for(const q of order){
-    if(!streetNameOpacity(q.level))continue;
-    const X=(q.x-cx)*scale+W/2,Y=(q.y-cy)*scale+H/2;
-    if(X<0||Y<0||X>W||Y>H)continue;
-    const same=byName.get(q.key);
-    if(same?.some(o=>Math.hypot(o[0]-X,o[1]-Y)<430))continue;
-    const font=streetFont(q.level),size=parseFloat(font.slice(4)),key=font+q.name;
+  // Names stay where they were put, in map coordinates, for as long as the
+  // scale stays within one step: only names not decided yet are laid now.
+  const tier=nameTier(),placed=namesAt.get(tier)??new Map();
+  namesAt.set(tier,placed);
+  const screenOf=(wx,wy)=>[(wx-cx)*scale+W/2,(wy-cy)*scale+H/2];
+  const sizeOf=q=>{
+    const font=tierFont(q.level,tier),key=font+q.name;
     if(!streetWidths.has(key)){nameGrid.font=font+' system-ui';streetWidths.set(key,nameGrid.measureText(q.name).width);}
-    const half=streetWidths.get(key)/2,tall=size*.5+1;
-    const cells=(x,y,grow,visit)=>{
-      for(let u=-half-grow;u<=half+grow;u+=2)for(let v=-tall-grow;v<=tall+grow;v+=1.5){
-        const i=Math.floor((x+u*q.c-v*q.s)/cell),j=Math.floor((y+u*q.s+v*q.c)/cell);
-        if(i<0||j<0||i>=gw||j>=gh)continue;
-        if(visit(j*gw+i))return true;
-      }
-      return false;
-    };
-    const up=q.c>.2?-1:q.s>0?1:-1,nx=-q.s*up,ny=q.c*up,ux=q.c,uy=q.s,was=before.get(q);
+    return [streetWidths.get(key)/2,parseFloat(font.slice(4))*.5+1];
+  };
+  const box=(q,x,y,half,tall,grow,visit)=>{
+    for(let u=-half-grow;u<=half+grow;u+=2)for(let v=-tall-grow;v<=tall+grow;v+=1.5){
+      const i=Math.floor((x+u*q.c-v*q.s)/cell),j=Math.floor((y+u*q.s+v*q.c)/cell);
+      if(i<0||j<0||i>=gw||j>=gh)continue;
+      if(visit(j*gw+i))return true;
+    }
+    return false;
+  };
+  const byName=new Map();
+  for(const [q,spots] of placed)if(spots)for(const at of spots){
+    const [x,y]=screenOf(at.x,at.y),[half,tall]=sizeOf(q);
+    box(q,x,y,half,tall,6,n=>{busy[n]=1;});
+    if(!byName.has(q.key))byName.set(q.key,[]);
+    byName.get(q.key).push([x,y]);
+  }
+  const t=performance.now();
+  for(const q of streetSpots){
+    if(placed.has(q)||!streetNameOpacity(q.level))continue;
+    const X0=(q.x-cx)*scale+W/2,Y0=(q.y-cy)*scale+H/2,[half,tall]=sizeOf(q);
+    // Decided only well inside the drawn area, where its surroundings are known.
+    if(X0<60||Y0<60||X0>W-60||Y0>H-60)continue;
+    if(byName.get(q.key)?.some(o=>Math.hypot(o[0]-X0,o[1]-Y0)<300)){placed.set(q,null);continue;}
+    // "Above" is the side of the tops of the letters, whatever the street's tilt.
+    const nx=q.s,ny=-q.c,ux=q.c,uy=q.s;
     const ink=(x,y)=>{const i=Math.floor(x/cell),j=Math.floor(y/cell);return i>=0&&j>=0&&i<gw&&j<gh&&busy[j*gw+i];};
+    const inside=(x,y)=>x>8&&y>8&&x<W-8&&y<H-8;
     // The whole bundle of lines across the street at a point: its two outer edges.
     const bundle=along=>{
-      const bx=X+ux*along,by=Y+uy*along;let near=null;
-      for(let t=0;t<=30&&near===null;t+=1)for(const k of [1,-1])if(ink(bx+nx*t*k,by+ny*t*k)){near=t*k;break;}
+      const bx=X0+ux*along,by=Y0+uy*along;let near=null;
+      if(!inside(bx,by))return null;
+      for(let d=0;d<=30&&near===null;d+=1)for(const k of [1,-1])if(ink(bx+nx*d*k,by+ny*d*k)){near=d*k;break;}
       if(near===null)return null;
       let lo=near,hi=near;
-      for(let gap=0,t=near;t<near+60&&gap<=6;t+=1){if(ink(bx+nx*t,by+ny*t)){hi=t;gap=0;}else gap++;}
-      for(let gap=0,t=near;t>near-60&&gap<=6;t-=1){if(ink(bx+nx*t,by+ny*t)){lo=t;gap=0;}else gap++;}
+      for(let gap=0,d=near;d<near+60&&gap<=6;d+=1){if(ink(bx+nx*d,by+ny*d)){hi=d;gap=0;}else gap++;}
+      for(let gap=0,d=near;d>near-60&&gap<=6;d-=1){if(ink(bx+nx*d,by+ny*d)){lo=d;gap=0;}else gap++;}
       return [lo,hi];
     };
-    // A fixed gap from the outer edge, above the lines where that is free.
-    // The edge has to run straight under the whole name: no arcs, no bends.
-    const marks=[-half+3,-half/2,0,half/2,half-3].map(bundle);
-    if(marks.some(m=>!m))continue;
-    const GAP=2.5;let best=null;
-    for(const k of was?[was.side]:[1,-1]){
-      const edges=marks.map(m=>k>0?m[1]:m[0]);
-      if(Math.max(...edges)-Math.min(...edges)>1.5)continue;
-      const off=edges[2]+k*(GAP+tall+.5),x=X+nx*off,y=Y+ny*off;
-      if(cells(x,y,.5,n=>busy[n]))continue;
-      best={off,side:k};break;
+    // A spot of the run: the bundle's edge where it was, and a free band for
+    // the letters a fixed gap off that edge.
+    const fits=(along,k,edge)=>{
+      const m=bundle(along);if(!m)return false;
+      const e=k>0?m[1]:m[0];
+      if(edge!==undefined&&Math.abs(e-edge)>2)return false;
+      const bx=X0+ux*along,by=Y0+uy*along;
+      for(let d=2;d<=2.5+2*tall+2;d+=1){const x=bx+nx*(e+k*d),y=by+ny*(e+k*d);if(!inside(x,y)||ink(x,y))return false;}
+      return e;
+    };
+    let run=null;
+    for(const k of [1,-1]){
+      for(let s0=0;s0<=240&&!run;s0+=8)for(const start of s0?[s0,-s0]:[0]){
+        const edge=fits(start,k);
+        if(edge===false)continue;
+        // The straight, free run along the line from there, both ways.
+        let a=start,b=start;
+        while(a-2>-900&&fits(a-2,k,edge)!==false)a-=2;
+        while(b+2<900&&fits(b+2,k,edge)!==false)b+=2;
+        if(b-a>=2*half+10){run={a,b,k,edge};break;}
+        if(run)break;
+      }
+      if(run)break;
     }
-    if(best){
-      const x=X+nx*best.off,y=Y+ny*best.off;
-      cells(x,y,6,n=>{busy[n]=1;});
-      found.push({q,off:best.off,side:best.side,dx:nx*best.off,dy:ny*best.off});
-      if(same)same.push([X,Y]);else byName.set(q.key,[[X,Y]]);
+    if(!run){placed.set(q,null);continue;}
+    // In the middle of the run; a long run gets its name every so often.
+    const len=run.b-run.a,count=Math.max(1,Math.floor((len+60)/(2*half+420)));
+    const spots=[];
+    for(let n=0;n<count;n++){
+      const along=run.a+len*(n+.5)/count,off=run.edge+run.k*(2.5+tall+.5);
+      const x=X0+ux*along+nx*off,y=Y0+uy*along+ny*off;
+      if(box(q,x,y,half,tall,.5,c=>busy[c]))continue;
+      box(q,x,y,half,tall,6,c=>{busy[c]=1;});
+      spots.push({x:q.x+(ux*along+nx*off)/scale,y:q.y+(uy*along+ny*off)/scale,t0:t});
+      if(!byName.has(q.key))byName.set(q.key,[]);
+      byName.get(q.key).push([x,y]);
     }
+    placed.set(q,spots.length?spots:null);
   }
-  return found;
+  return tier;
 }
-// drawLines: paints what is already on the map; without it, as while the wheel
-// turns, the names on screen grow and shrink with the map as one picture. A new
-// layout never swaps them at once: a name that stays keeps its place, the ones
-// that leave fade out and the new ones fade in.
-const NAME_FADE=260,nameFades=new Map();
-const fadeNow=(n,t)=>n.from+(n.to-n.from)*Math.min(1,(t-n.t0)/NAME_FADE);
+// The size changes in steps of the scale; between steps a name keeps its size
+// and its place on the map. At a step the old set fades out and the new one in.
+const NAME_TIERS=[.075,.11,.165,.25,.37,.55,.82,1.25],NAME_FADE=280,namesAt=new Map(),tierFades=new Map();
+let shownTier=null;
+function nameTier(){let t=0;for(let i=0;i<NAME_TIERS.length;i++)if(scale>=NAME_TIERS[i]*.999)t=i;return t;}
+function tierFont(level,tier){
+  const [font]=STREET_NAMES[level],px=parseFloat(font.slice(4));
+  const k=Math.min(1.45,Math.max(.9,Math.pow(NAME_TIERS[tier]*1.2/.3,.3)));
+  return font.slice(0,4)+(px*k).toFixed(1)+'px';
+}
+const fadeAt=(f,t)=>f.from+(f.to-f.from)*Math.min(1,(t-f.t0)/NAME_FADE);
+// drawLines paints what is on the map, for laying new names; without it, as
+// while the wheel turns, the names already there are only drawn.
 function paintStreetNames(out,pad=0,drawLines=null,details=[]){
   const t=performance.now();
-  if(!el('showStreetNames').checked||!data.streetLabels){nameFades.clear();return false;}
+  if(!el('showStreetNames').checked||!data.streetLabels){tierFades.clear();shownTier=null;return false;}
   const W=width+2*pad,H=height+2*pad;
   if(drawLines){
-    lastNames=layStreetNames(W,H,drawLines,details);namesScale=scale;
-    const now=new Set();
-    for(const n of lastNames){
-      now.add(n.q);const was=nameFades.get(n.q);
-      const moved=was&&(Math.abs(was.dx*scale/was.sc-n.dx)>2||Math.abs(was.dy*scale/was.sc-n.dy)>2);
-      if(was&&!moved){was.sc=scale;was.dx=n.dx;was.dy=n.dy;was.font=streetFont(n.q.level);if(was.to!==1)Object.assign(was,{from:fadeNow(was,t),to:1,t0:t});continue;}
-      if(was)nameFades.set({},{...was,from:fadeNow(was,t),to:0,t0:t});
-      nameFades.set(n.q,{q:n.q,dx:n.dx,dy:n.dy,sc:scale,font:streetFont(n.q.level),from:0,to:1,t0:t});
+    const tier=layStreetNames(W,H,drawLines,details);
+    if(tier!==shownTier){
+      for(const [k,f] of tierFades)if(f.to)Object.assign(f,{from:fadeAt(f,t),to:0,t0:t});
+      const f=tierFades.get(tier);
+      tierFades.set(tier,{from:f?fadeAt(f,t):0,to:1,t0:t});
+      // Its names are all new to the eye: they come in with the step.
+      for(const spots of namesAt.get(tier).values())if(spots)for(const at of spots)at.t0=t-NAME_FADE;
+      shownTier=tier;
     }
-    for(const [key,n] of nameFades)if(!now.has(key)&&n.to!==0)Object.assign(n,{from:fadeNow(n,t),to:0,t0:t});
   }
   let moving=false;
   out.save();out.textAlign='center';out.textBaseline='middle';out.fillStyle=STREET_INK;
-  for(const [key,n] of nameFades){
-    const fade=fadeNow(n,t);
-    if(t-n.t0<NAME_FADE)moving=true;
-    else if(!n.to){nameFades.delete(key);continue;}
-    const q=n.q,alpha=streetNameOpacity(q.level)*fade;
-    if(alpha<.01)continue;
-    const x=(q.x-cx)*scale+W/2+n.dx,y=(q.y-cy)*scale+H/2+n.dy;
-    if(x< -150||y< -150||x>W+150||y>H+150)continue;
-    out.save();out.translate(x,y);out.rotate(q.a);out.globalAlpha=alpha;
-    out.font=streetFont(q.level)+' system-ui';out.fillText(q.name,0,0);out.restore();
+  for(const [tier,f] of tierFades){
+    const step=fadeAt(f,t);
+    if(t-f.t0<NAME_FADE)moving=true;
+    else if(!f.to){tierFades.delete(tier);continue;}
+    if(step<.01)continue;
+    for(const [q,spots] of namesAt.get(tier)||[])if(spots)for(const at of spots){
+      const x=(at.x-cx)*scale+W/2,y=(at.y-cy)*scale+H/2;
+      if(x< -150||y< -150||x>W+150||y>H+150)continue;
+      const own=Math.min(1,(t-at.t0)/NAME_FADE);
+      if(own<1)moving=true;
+      const alpha=streetNameOpacity(q.level)*step*own;
+      if(alpha<.01)continue;
+      out.save();out.translate(x,y);out.rotate(q.a);out.globalAlpha=alpha;
+      out.font=tierFont(q.level,tier)+' system-ui';out.fillText(q.name,0,0);out.restore();
+    }
   }
   out.restore();
   return moving;
