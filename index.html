@@ -2713,7 +2713,8 @@ function diamondTermini(termini,scale){
     };
     const lean=(roots[0][0]*scale-cx)*nx+(roots[0][1]*scale-cy)*ny,toRoot=Math.sign(lean)||1;
     const side=crowd(toRoot)<=crowd(-toRoot)+12*Math.min(1,Math.abs(lean)/end)?toRoot:-toRoot;
-    const room=end+(stop.capsule.aside===side?3*ink:0),x=cx+side*nx*room,y=cy+side*ny*room,w=4*ink;
+    // The side dot sits midway: as much air to the stop as to the plate.
+    const room=end+(stop.capsule.aside===side?1.15*ink:0),x=cx+side*nx*room,y=cy+side*ny*room,w=4*ink;
     const body=near.filter(q=>q.far<150).map(({item})=>capsule(item)).map(s=>{
       const c=s.capsule,a=(s[0]+c.nx*c.mid)*scale,b=(s[1]+c.ny*c.mid)*scale,h=c.half*scale+.01;
       return {line:[[a-c.nx*h,b-c.ny*h],[a+c.nx*h,b+c.ny*h]],w:2*c.radius*scale};
@@ -2738,7 +2739,7 @@ function stopBodies(pad){
     out.push({x:(stop[0]+nx*mid)*scale,y:(stop[1]+ny*mid)*scale,nx,ny,half:half*scale,r:radius*scale});
     const off=stop.capsule.sideOffset;
     if(Number.isFinite(off))out.push({x:(stop[0]+nx*off)*scale,y:(stop[1]+ny*off)*scale,
-      nx,ny,half:0,r:1.4*stopSizeFactor(scale),sideDot:true});
+      nx,ny,half:0,r:.95*stopSizeFactor(scale),sideDot:true});
   }
   return out;
 }
@@ -6071,7 +6072,7 @@ const terminalLabs=new Map();
     const info=[],tracks=[],painters=[];
     const stopObstacles=!measureOnly&&el('showStops').checked?stopBodies(pad):[];
     for(const s of stopObstacles)if(s.sideDot){
-      const a=[s.x,s.y],r=s.r+1.6*ink;
+      const a=[s.x,s.y],r=s.r+.9*ink;
       tracks.push({a,b:a,r,box:[s.x-r,s.y-r,s.x+r,s.y+r]});
     }
     const ends=list.filter(t=>t.bar).map(t=>({line:t.bar,w:3*ink}));
