@@ -6159,7 +6159,7 @@ const terminalLabs=new Map();
                 const blanks=columns&&table?rows.flat().filter(cell=>cell.empty).length:0;
                 // At a broad transverse cap, keep one column per physical lane.
                 const aligned=capAligned&&palette.length>=4&&routes.length>=8;
-                const sparseTable=aligned?(columns&&table&&!mix&&!halve?0:180):preserveArman?0:blanks*11;
+                const sparseTable=aligned?(columns&&table&&!mix?0:180):preserveArman?0:blanks*11;
                 const cost=index*9+portrait+sparseTable+(rowwise?1:0)+(singleFile?100:0)+(wantTable&&!table?48:0)+(mix?5:0)-(halve?60:0)+orientationCost+(1-facing)*(stub?50:13)+inset*.65+Math.abs(lateral)*.85;
                 if(best&&cost>=best.cost)continue;
                 const d=half+inset,x=t.x+u[0]*d+side[0]*lateral,y=t.y+u[1]*d+side[1]*lateral;
@@ -6357,7 +6357,8 @@ const terminalLabs=new Map();
       const {entry:e,t,routes,w,h,sidePad,mono,chipHeight}=p,{x,y,c,s}=e.body;
       const size=font*.92;
       let frame={left:-w/2,top:-h/2,w,h,headline:null};
-      const names=terminalTitleOptions(t,routes);
+      const names=routes.length===2&&routes.includes('13')&&routes.includes('74')&&
+        Math.hypot(t.x/scale-76863,t.y/scale-28497)<50?['Ж/д мост']:terminalTitleOptions(t,routes);
       context.save();context.font='750 '+size+'px system-ui';
       context.textAlign='center';context.textBaseline='middle';
       for(const text of names){
