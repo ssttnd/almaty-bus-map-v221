@@ -1770,6 +1770,7 @@ function stationOf(mark){
 // change, and the far one only repeated it. If the terminus already
 // names every route of that stop, it needs no mark at all.
 const stubStations=new Map();
+const stationKey=station=>station?station.mark.slice(0,3).join('|')+'|'+station.platforms.length:'';
 let crossroads;
 function stationsBesideStubs(list){
   const blocks=window.LG_TERMS?.blocks||[],replaced=new Map();
@@ -1817,7 +1818,8 @@ function stationsBesideStubs(list){
         stubStations.set(key,one);
       }
     }
-    const listed=block.opacity>=.2&&one[3].every(r=>block.routes.includes(r));
+    const shown=selected.size?one[3].filter(r=>selected.has(r)):one[3];
+    const listed=!block.diamond&&block.opacity>=.2&&shown.every(r=>block.routes.includes(r));
     for(const item of members)replaced.set(item,null);
     if(!listed)replaced.set(base,one);
   }
@@ -1915,6 +1917,14 @@ function paintStopStatus(context,cross,at,r,ink){
   const radius=Math.min(r*.5,1.16*ink);
   context.beginPath();
   const ring=.52*ink;
+  if(cross.terminal){
+    // A terminus: a rounded diamond, standing upright on its line.
+    const half=.98*radius;
+    context.save();context.translate(at,0);context.rotate(Math.PI/4);context.beginPath();
+    context.roundRect(-half,-half,2*half,2*half,.42*half);
+    context.fillStyle=cross.color;context.fill();context.restore();
+    return;
+  }
   context.arc(at,0,cross.partial?radius-ring/2:radius,0,Math.PI*2);
   if(cross.partial){
     context.lineWidth=ring;
@@ -2008,8 +2018,8 @@ function oneSided(station,routes){
   return routes.some(route=>station.served.get(route)?.length===1&&station.passingRoutes.has(route));
 }
 // On a short block a line may already be turning at the stop, so its straight
-// piece ends before it. Look for it on the arc, then on the next street piece,
-// and last on the straight piece drawn on to the stop.
+// piece ends before it. Look for it on the arc, then on the next street piece.
+// A line that has already left for its terminus gets no dot: nothing is there.
 function turningLanes(station,candidates,edges,matching,crossings,x,y,tx,ty){
   const found=[],seen=new Set(crossings.map(cross=>cross.color));
   const missing=new Set(matching.map(route=>colors[route]).filter(color=>color&&!seen.has(color)));
@@ -2019,7 +2029,7 @@ function turningLanes(station,candidates,edges,matching,crossings,x,y,tx,ty){
     const cross=stationCrossing(lane,from,fromY,tx,ty);
     if(!cross||Math.abs(cross.offset)>reach)return false;
     const routes=lane.routes.filter(route=>station.served.has(route));
-    found.push({offset:cross.offset,width:cross.width,color:lane.color,partial:oneSided(station,routes)});
+    found.push({offset:cross.offset,width:cross.width,color:lane.color,routes,partial:oneSided(station,routes)});
     missing.delete(lane.color);
     return true;
   };
@@ -2030,11 +2040,6 @@ function turningLanes(station,candidates,edges,matching,crossings,x,y,tx,ty){
     if(link.line.some(([a,b])=>Math.abs(a-x)<4*reach&&Math.abs(b-y)<4*reach))take({line:link.line,w:link.w,color:link.color,routes});
   }
   if(missing.size)for(const [edge,lanes] of edges)if(!candidates.has(edge))for(const lane of lanes)if(lost(lane.color,lane.routes))take(lane);
-  if(missing.size)for(const edge of candidates)for(const lane of edges.get(edge)||[]){
-    if(!lost(lane.color,lane.routes))continue;
-    const ends=[lane.line[0],lane.line.at(-1)].map(([a,b])=>(a-x)*tx+(b-y)*ty).sort((a,b)=>Math.abs(a)-Math.abs(b));
-    if(Math.abs(ends[0])<=1.7*reach)take(lane,x+ends[0]*tx,y+ends[0]*ty);
-  }
   return found;
 }
 function paintStopCapsule(context,stop,x,y,pad,edges,matching){
@@ -2076,7 +2081,7 @@ function paintStopCapsule(context,stop,x,y,pad,edges,matching){
       high=Math.max(high,offset+width/2);
       if(lane.routes.some(route=>matching.includes(route))){
         const partial=oneSided(station,lane.routes);
-        crossings.push({offset,width,color:lane.color,partial});
+        crossings.push({offset,width,color:lane.color,routes:lane.routes,partial});
       }
     }
   }
@@ -2118,6 +2123,8 @@ function paintStopCapsule(context,stop,x,y,pad,edges,matching){
   context.strokeStyle=stroke;context.lineWidth=.78*ink;context.stroke();
   if(crossings.length){
     context.clip();
+    const ending=window.LG_DIAMONDS?.get(stationKey(station));
+    if(ending)for(const cross of crossings)cross.terminal=cross.routes?.some(route=>ending.has(route)&&matching.includes(route));
     for(const cross of crossings)paintStopStatus(context,cross,cross.offset-mid,r,ink);
   }
   context.restore();
@@ -2134,6 +2141,76 @@ function distanceToStop(stop,x,y){
   return Math.max(0,Math.hypot(cx+nx*position-x,cy+ny*position-y)-radius*scale);
 }
 
+// Where each terminus on a continuing line finds its stop.
+const stopProbe=document.createElement('canvas').getContext('2d');
+const terminusRoots=(t,scale)=>(t.branches.length?t.branches.map(b=>b.line[0]):[[t.x,t.y]]).map(p=>p.map(v=>v/scale));
+function diamondTermini(termini,scale){
+  const placed=new Map(),lanes=[...capsuleLanes().values()].flat();
+  // A bar across a line that runs on is such a terminus too; a bar that closes
+  // the line stays a bar.
+  termini=termini.filter(t=>{
+    if(t.branches.length)return true;
+    if(!t.bars[0])return false;
+    const [[a,b],[c,d]]=[t.bars[0][0],t.bars.at(-1)[1]],length=Math.hypot(c-a,d-b);
+    if(length<.01)return false;
+    const u=(b-d)/length,v=(c-a)/length,own=lanes.filter(l=>l.routes.some(r=>t.routes.includes(r))).map(l=>l.line.flat());
+    return [-1,1].every(side=>own.some(l=>nearestOn(l,t.x+side*u*28*scale,t.y+side*v*28*scale)[2]<6*scale+1));
+  });
+  if(!termini.length)return placed;
+  const before=window.LG_TERMS;
+  window.LG_TERMS={blocks:termini.map(t=>({diamond:true,routes:t.routes,opacity:1,roots:terminusRoots(t,scale)})),badges:[]};
+  const items=stationsBesideStubs(adaptiveStations());
+  window.LG_TERMS=before;
+  const edges=capsuleLanes(),drawn=new Map();
+  const capsule=item=>{
+    if(!drawn.has(item)){
+      const routes=selected.size?item[3].filter(r=>selected.has(r)):item[3];
+      drawn.set(item,paintStopCapsule(stopProbe,item,0,0,0,edges,routes));
+    }
+    return drawn.get(item);
+  };
+  for(const t of termini){
+    const roots=terminusRoots(t,scale),left=new Set(t.routes);
+    const near=items.filter(item=>item.station).map(item=>({item,far:Math.min(...roots.map(([x,y])=>Math.hypot(x-item[0],y-item[1])))})).filter(q=>q.far<230);
+    let first=null;
+    while(left.size){
+      let best=null;
+      for(const q of near){
+        const count=q.item[3].filter(r=>left.has(r)).length,named=q.item[2]===t.name||q.item.station.stops.some(s=>s[2]===t.name);
+        // the stop the timetable calls the terminus comes first
+        const value=count-q.far/90+(named?2:0);
+        if(count&&(!best||value>best.value))best={...q,value};
+      }
+      if(!best)break;
+      first??=best.item;
+      const key=stationKey(best.item.station);
+      if(!window.LG_DIAMONDS.has(key))window.LG_DIAMONDS.set(key,new Set());
+      for(const r of best.item[3])if(left.delete(r))window.LG_DIAMONDS.get(key).add(r);
+    }
+    if(!first)continue;
+    const stop=capsule(first),{nx,ny,mid,half,radius}=stop.capsule;
+    const cx=(stop[0]+nx*mid)*scale,cy=(stop[1]+ny*mid)*scale,end=(half+radius)*scale,ink=stopSizeFactor(scale);
+    // The badge goes to the freer end of the stop.
+    const local=lanes.filter(l=>nearestOn(l.line.flat(),cx,cy)[2]<110*ink+end).map(l=>l.line.flat());
+    const crowd=side=>{
+      let sum=0;
+      for(let d=8;d<=96;d+=8)for(const s of [-14,0,14]){
+        const a=side*(end+d*ink),x=cx+a*nx-s*ink*ny,y=cy+a*ny+s*ink*nx;
+        if(local.some(l=>nearestOn(l,x,y)[2]<5*ink))sum+=1/d;
+      }
+      return sum;
+    };
+    const toRoot=Math.sign((roots[0][0]*scale-cx)*nx+(roots[0][1]*scale-cy)*ny)||1;
+    const side=crowd(toRoot)<=crowd(-toRoot)+.3?toRoot:-toRoot;
+    const x=cx+side*nx*end,y=cy+side*ny*end,w=4*ink;
+    const body=near.filter(q=>q.far<150).map(({item})=>capsule(item)).map(s=>{
+      const c=s.capsule,a=(s[0]+c.nx*c.mid)*scale,b=(s[1]+c.ny*c.mid)*scale,h=c.half*scale+.01;
+      return {line:[[a-c.nx*h,b-c.ny*h],[a+c.nx*h,b+c.ny*h]],w:2*c.radius*scale};
+    });
+    placed.set(t,{x,y,bar:[[x-ny*w,y+nx*w],[x+ny*w,y-nx*w]],reference:[cx,cy],keep:body});
+  }
+  return placed;
+}
 function paintStops(context,pad) {
   const found=[],alpha=transitDetailOpacity();
   if(!el('showStops').checked||!alpha)return found;
@@ -2150,7 +2227,7 @@ function paintStops(context,pad) {
     const [x,y]=stopPoint(stop,stop.station?undefined:matching);
     if(x< -pad||x>width+pad||y< -pad||y>height+pad) continue;
     // A visible terminal badge already identifies all routes at this stop.
-    if(matching.length&&terminalBadges.some(badge=>badge.opacity>=.20&&
+    if(matching.length&&terminalBadges.some(badge=>badge.opacity>=.20&&!badge.source?.diamond&&
       Math.hypot(badge.origin[0]-stop[0]*scale,badge.origin[1]-stop[1]*scale)<=32*scale&&
       matching.every(route=>badge.labels.includes(route))))continue;
     found.push(paintStopCapsule(context,stop,x,y,pad,edges,matching));
@@ -5281,7 +5358,7 @@ const terminalLabs=new Map();
       const groups=new Map();
       for(const r of routes){const c=color(r);if(!groups.has(c))groups.set(c,[]);groups.get(c).push(r);}
       let palette=[...groups.keys()].sort((a,b)=>position.indexOf(a)-position.indexOf(b));
-      const key=[t.edge,t.kind,t.name,routes.join(','),window.LG_LEVEL,el('gapMode').value,el('lanes').checked,el('newTermini').checked].join('|');
+      const key=[t.edge,t.kind,!!t.diamond,t.name,routes.join(','),window.LG_LEVEL,el('gapMode').value,el('lanes').checked,el('newTermini').checked].join('|');
       const pin=terminalAngles.get(key);
       const priority=[];
       for(let i=0;i<routes.length;i++)for(const c of palette)if(groups.get(c)[i])priority.push(groups.get(c)[i]);
@@ -5498,7 +5575,7 @@ const terminalLabs=new Map();
       const hit=new Path2D();hit.addPath(shape,new DOMMatrix().translate(x,y).rotate(angle*180/Math.PI));
       context.save();context.globalAlpha*=opacity;
       // Direct placements are close enough to read without a connector.
-      if(leader&&capGap>12*ink){
+      if(leader&&capGap>12*ink&&!t.diamond){
         // Let existing ribbons pass over the leader, never under it.
         const point=d=>[t.x+d*axis[0],t.y+d*axis[1]];
         context.beginPath();
@@ -7097,6 +7174,17 @@ const terminalLabs=new Map();
         const preview=terminalBadges(context,[...terminalMarks,...all.map(t=>badgeMark(t,-1))],G,pad,badgeTracks,true);
         const visible=new Set(preview.map(b=>b.source.term));
         list=all.filter(t=>visible.has(t));
+      }
+      // With stops on, a terminus on a continuing line is a diamond in its own
+      // stop: no branch leaves the line, and the badge stands by that stop.
+      window.LG_DIAMONDS=new Map();
+      if(el('showStops').checked){
+        const placed=diamondTermini(all,scale);
+        for(const [t,spot] of placed){
+          blocks.push({x:spot.x,y:spot.y,edge:t.i,roots:terminusRoots(t,scale),opacity:el('showTerminalBadges').checked?termAlpha:0,diamond:true,routes:t.routes,bars:0,kind:'diamond',name:t.name});
+          terminalMarks.push({...spot,routes:t.routes,key:-1,edge:t.i,kind:'branch',name:t.name,traces:spot.keep,term:t,diamond:true});
+        }
+        list=list.filter(t=>!placed.has(t));
       }
       const trace=(pts)=>{const p=new Path2D();p.moveTo(...pts[0]);for(const q of pts.slice(1))p.lineTo(...q);return p;};
       context.lineJoin='round';
