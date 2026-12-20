@@ -6451,7 +6451,7 @@ const terminalLabs=new Map();
         entry.hit=hit;
       context.save();context.globalAlpha*=opacity;
       // Direct placements are close enough to read without a connector.
-      if(leader&&capGap>12*ink&&!t.diamond){
+      if(leader&&capGap>12*ink&&!t.diamond&&!frame.docked){
         // Let existing ribbons pass over the leader, never under it.
         const point=d=>[t.x+d*axis[0],t.y+d*axis[1]];
         context.beginPath();
@@ -6759,6 +6759,77 @@ const terminalLabs=new Map();
       }
       context.restore();
       p.frame=frame;
+    }
+    // One gap for the whole map: every plate stands equally far from what it
+    // signs, be it the bar of a terminus or the capsule of a stop.
+    for(const p of painters){
+      const {entry:e,t}=p,B=e.body;let even=3.5*ink;
+      const stop=t.diamond&&t.reference&&stopObstacles.filter(q=>!q.sideDot)
+        .map(q=>[Math.hypot(q.x-t.reference[0],q.y-t.reference[1]),q]).sort((a,b)=>a[0]-b[0])[0];
+      const own=stop&&stop[0]<6*ink?stop[1]:null;
+      const line=own?[[own.x-own.nx*own.half,own.y-own.ny*own.half],[own.x+own.nx*own.half,own.y+own.ny*own.half]]:t.bar;
+      if(!line||line.length<2)continue;
+      const r=own?own.r+.65:1.5*ink,marks=[];
+      for(let i=1;i<line.length;i++)for(let j=0;j<=12;j++)
+        marks.push([line[i-1][0]+(line[i][0]-line[i-1][0])*j/12,line[i-1][1]+(line[i][1]-line[i-1][1])*j/12,r]);
+      // The dot beside a stop belongs to it: the same gap from the dot.
+      if(own)for(const q of stopObstacles)if(q.sideDot&&Math.hypot(q.x-own.x,q.y-own.y)<own.half+own.r+9*ink)marks.push([q.x,q.y,q.r+.9*ink]);
+      // From the plate's edge to the mark, with the way there.
+      const reach=(X,Y)=>{
+        let best=[1e9];
+        for(const [mx,my,size] of marks){
+          const dx=mx-X,dy=my-Y,lx=dx*B.c+dy*B.s,ly=-dx*B.s+dy*B.c;
+          const ox=Math.sign(lx)*Math.max(0,Math.abs(lx)-B.w/2),oy=Math.sign(ly)*Math.max(0,Math.abs(ly)-B.h/2),far=Math.hypot(ox,oy),d=far-size;
+          if(d<best[0])best=[d,(ox*B.c-oy*B.s)/(far||1),(ox*B.s+oy*B.c)/(far||1),far];
+        }
+        return best;
+      };
+      const boxAt=(X,Y,m=0)=>rect(X,Y,(B.w+m)*Math.abs(B.c)+(B.h+m)*Math.abs(B.s)+3,(B.w+m)*Math.abs(B.s)+(B.h+m)*Math.abs(B.c)+3);
+      const free=(X,Y)=>{
+        const m=2.4*ink,body={...B,x:X,y:Y},wide={...body,w:B.w+m,h:B.h+m},box=boxAt(X,Y),room=boxAt(X,Y,m);
+        return !info.some(o=>o!==e&&overlaps(box,o.box)&&!separated(body,o.body))&&
+          !obstacles.some(q=>hits(box,q,body)||!q.stopBody&&hits(room,q,wide));
+      };
+      const now=reach(B.x,B.y)[0];
+      let best=Math.abs(now-even)<.3*ink?null:{cost:Infinity};
+      const settle=(X,Y,cost)=>{
+        // Along the nearest way until the gap is exact; a corner needs a few goes.
+        for(let i=0;i<4;i++){
+          const [d,vx,vy,far]=reach(X,Y);
+          if(far<.01)return;
+          X+=vx*(d-even);Y+=vy*(d-even);
+        }
+        if(Math.abs(reach(X,Y)[0]-even)>.2*ink)return;
+        cost+=Math.hypot(X-B.x,Y-B.y)/ink*.5;
+        if(cost<best.cost&&free(X,Y))best={X,Y,cost};
+      };
+      // Where lines leave no room for it, the next smallest gap that fits.
+      if(best)for(const wider of [3.5,5,7,9,12,16]){
+        even=wider*ink;
+        if(best.cost<Infinity||wider>3.5&&now<=even+ink)break;
+        settle(B.x,B.y,0);
+        // Straight on from the mark to either side, then slipped along it.
+        const mid=own?[own.x,own.y]:marks[marks.length>>1],a=line[0],b=line.at(-1),L=Math.hypot(b[0]-a[0],b[1]-a[1])||1;
+        const dir=own?[own.nx,own.ny]:[(b[0]-a[0])/L,(b[1]-a[1])/L],away=[[-dir[1],dir[0]],[dir[1],-dir[0]]];
+        const here=[B.x-mid[0],B.y-mid[1]];
+        for(const [u,v] of [...(own?[dir,[-dir[0],-dir[1]]]:[]),...away]){
+          const side=Math.sign(here[0]*u+here[1]*v)||1,span=B.w/2*Math.abs(u*B.c+v*B.s)+B.h/2*Math.abs(-u*B.s+v*B.c)+L/2+r+even;
+          const turned=side<0?(own?6:40):0;
+          const across=(B.w/2*Math.abs(-v*B.c+u*B.s)+B.h/2*Math.abs(v*B.s+u*B.c))/ink;
+          for(const slip of [0,.25,-.25,.5,-.5,.75,-.75,1,-1]){
+            const o=slip*across*ink;
+            settle(mid[0]+u*span-v*o,mid[1]+v*span+u*o,turned+12*Math.abs(slip));
+          }
+        }
+      }
+      {
+        if(best?.cost<Infinity){
+          const dx=best.X-B.x,dy=best.Y-B.y;
+          B.x+=dx;B.y+=dy;e.box=boxAt(B.x,B.y);
+          p.frame={...p.frame,dx:(p.frame.dx||0)+dx,dy:(p.frame.dy||0)+dy,docked:true};
+        }
+      }
+      e.gap=reach(B.x,B.y)[0]/ink;e.gapOf=own?'stop':'bar';
     }
     for(const p of painters)p.paint(p.frame);
     context.restore();
