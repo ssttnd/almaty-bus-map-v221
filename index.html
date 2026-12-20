@@ -917,7 +917,7 @@ const shortStreet=name=>name.replace(/(^|\s)улица(?=\s|$)/i,'$1ул.').repl
 function streetFont(level){
   const [font]=STREET_NAMES[level],px=parseFloat(font.slice(4));
   const k=Math.min(1.45,Math.max(.9,Math.pow(scale/.3,.3)));
-  return font.slice(0,4)+(Math.round(px*k*4)/4)+'px';
+  return font.slice(0,4)+(px*k).toFixed(2)+'px';
 }
 function streetNameOpacity(level){
   const t=Math.min(1,Math.max(0,(scale/STREET_NAMES[level][1]-.75)/.25));
@@ -1054,12 +1054,12 @@ function paintStreetNames(out,pad=0,drawLines=null,details=[]){
     const fade=fadeNow(n,t);
     if(t-n.t0<NAME_FADE)moving=true;
     else if(!n.to){nameFades.delete(key);continue;}
-    const q=n.q,alpha=streetNameOpacity(q.level)*fade,f=scale/n.sc;
+    const q=n.q,alpha=streetNameOpacity(q.level)*fade;
     if(alpha<.01)continue;
-    const x=(q.x-cx)*scale+W/2+n.dx*f,y=(q.y-cy)*scale+H/2+n.dy*f;
+    const x=(q.x-cx)*scale+W/2+n.dx,y=(q.y-cy)*scale+H/2+n.dy;
     if(x< -150||y< -150||x>W+150||y>H+150)continue;
-    out.save();out.translate(x,y);out.rotate(q.a);out.scale(f,f);out.globalAlpha=alpha;
-    out.font=n.font+' system-ui';out.fillText(q.name,0,0);out.restore();
+    out.save();out.translate(x,y);out.rotate(q.a);out.globalAlpha=alpha;
+    out.font=streetFont(q.level)+' system-ui';out.fillText(q.name,0,0);out.restore();
   }
   out.restore();
   return moving;
