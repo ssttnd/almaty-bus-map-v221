@@ -835,7 +835,7 @@ main{--rail-x:max(14px,calc(env(safe-area-inset-left) + 8px));--rail-y:max(14px,
 <aside id="mapPanel" class="map-glass" aria-labelledby="panelTitle" hidden>
   <div class="panel-heading"><h2 id="panelTitle">Маршруты</h2><button id="dockClose" type="button" aria-label="Закрыть панель"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"/></svg></button></div>
   <div id="lookupPanel"><div id="results"></div> <details id="routePanel" open><summary>Маршруты</summary><div id="routeList" aria-label="Маршруты"></div></details></div>
-  <details id="settings" open><summary>Слои и оформление</summary><div class="settings-body"><fieldset><legend>На карте</legend><label><input id="showBasemap" type="checkbox" autocomplete="off" checked> Подложка</label><label><input id="showStops" type="checkbox" autocomplete="off"> Показать остановки</label><label><input id="adaptiveStops" autocomplete="off" type="checkbox"> Адаптивные остановки (эксперимент)</label><small id="adaptiveStopLegend" hidden>● Остановка · ○ Только в одну сторону · Без кружка — проезд мимо. Для проверки отдельного маршрута выберите его номер.</small><label><input id="showTermini" type="checkbox" autocomplete="off"> Конечные</label><label><input id="showTerminalBadges" type="checkbox" autocomplete="off" checked> Номера на конечных</label><label><input id="showArrows" type="checkbox" autocomplete="off" checked> Стрелки направления</label><label>Приглушить подложку<input id="veil" type="range" min="0" max="0.85" step="0.05" value="0.45"></label></fieldset><fieldset><legend>Линии</legend><label><input id="lanes" type="checkbox" autocomplete="off"> Отдельные полосы маршрутов</label><label>Промежутки (проба)<select id="gapMode" autocomplete="off"><option value="plain">обычные</option><option value="some" selected>одинаковые где можно</option><option value="all">одинаковые везде</option></select></label></fieldset><fieldset data-advanced><legend>Дополнительно</legend><label id="offlineToggle" hidden><input id="forceOffline" type="checkbox" autocomplete="off"> Автономная подложка вместо OSM</label></fieldset><input id="showAxes" type="checkbox" autocomplete="off" hidden><input id="axesRamps" type="checkbox" autocomplete="off" hidden><input id="allTurns" type="checkbox" autocomplete="off" checked hidden><input id="newTermini" type="checkbox" autocomplete="off" checked hidden></div></details>
+  <details id="settings" open><summary>Слои и оформление</summary><div class="settings-body"><fieldset><legend>На карте</legend><label><input id="showBasemap" type="checkbox" autocomplete="off" checked> Подложка</label><label><input id="showStops" type="checkbox" autocomplete="off"> Показать остановки</label><label><input id="adaptiveStops" autocomplete="off" type="checkbox"> Адаптивные остановки (эксперимент)</label><small id="adaptiveStopLegend" hidden>● Маршрут останавливается · Без точки — проезд мимо. Направления указаны в карточке остановки.</small><label><input id="showTermini" type="checkbox" autocomplete="off"> Конечные</label><label><input id="showTerminalBadges" type="checkbox" autocomplete="off" checked> Номера на конечных</label><label><input id="showArrows" type="checkbox" autocomplete="off" checked> Стрелки направления</label><label>Приглушить подложку<input id="veil" type="range" min="0" max="0.85" step="0.05" value="0.45"></label></fieldset><fieldset><legend>Линии</legend><label><input id="lanes" type="checkbox" autocomplete="off"> Отдельные полосы маршрутов</label><label>Промежутки (проба)<select id="gapMode" autocomplete="off"><option value="plain">обычные</option><option value="some" selected>одинаковые где можно</option><option value="all">одинаковые везде</option></select></label></fieldset><fieldset data-advanced><legend>Дополнительно</legend><label id="offlineToggle" hidden><input id="forceOffline" type="checkbox" autocomplete="off"> Автономная подложка вместо OSM</label></fieldset><input id="showAxes" type="checkbox" autocomplete="off" hidden><input id="axesRamps" type="checkbox" autocomplete="off" hidden><input id="allTurns" type="checkbox" autocomplete="off" checked hidden><input id="newTermini" type="checkbox" autocomplete="off" checked hidden></div></details>
   <section id="details"></section>
 </aside><div id="stage"><canvas id="map" aria-label="Интерактивная карта маршрутов Алматы"></canvas>
 
@@ -1762,7 +1762,6 @@ function adaptiveStations(){
   return adaptiveStationList;
 }
 function adaptiveStopForRaw(stop){
-  if(!el('adaptiveStops').checked)return stop;
   adaptiveStations();
   return adaptiveByPlatform.get(stop)||stop;
 }
@@ -1853,23 +1852,17 @@ function stationAxis(station,edges,x,y){
 function paintStopStatus(context,cross,at,r,ink){
   const radius=Math.min(r*.5,1.16*ink);
   context.beginPath();
-  context.arc(at,0,cross.oneWay?radius-.26*ink:radius,0,Math.PI*2);
-  if(cross.oneWay){
-    context.lineWidth=.52*ink;
-    context.strokeStyle=cross.color;
-    context.stroke();
-  }else{
-    context.fillStyle=cross.color;
-    context.fill();
-  }
+  context.arc(at,0,radius,0,Math.PI*2);
+  context.fillStyle=cross.color;
+  context.fill();
 }
-function paintStopCapsule(context,stop,x,y,pad,edges,stroke){
+function paintStopCapsule(context,stop,x,y,pad,edges,matching){
   const {station}=stop;
-  const candidates=new Set(station.stops.flatMap(edgesOfStop));
+  const candidates=edges&&station?new Set(station.stops.flatMap(edgesOfStop)):new Set();
   const worldX=stop[0]*scale,worldY=stop[1]*scale;
-  const [tx,ty]=stationAxis(station,candidates,worldX,worldY);
+  const [tx,ty]=candidates.size?stationAxis(station,candidates,worldX,worldY):[1,0];
   const nx=-ty,ny=tx,ink=stopSizeFactor(scale);
-  let low=Infinity,high=-Infinity;
+  let low=Infinity,high=-Infinity,widest=0;
   const crossings=[];
   for(const edge of candidates){
     const lanes=edges.get(edge)||[];
@@ -1877,12 +1870,11 @@ function paintStopCapsule(context,stop,x,y,pad,edges,stroke){
       const cross=stationCrossing(lane,worldX,worldY,tx,ty);
       if(!cross)continue;
       const {offset,width}=cross;
+      widest=Math.max(widest,width);
       low=Math.min(low,offset-width/2);
       high=Math.max(high,offset+width/2);
-      const served=lane.routes.filter(route=>station.served.has(route));
-      if(served.length){
-        const oneWay=served.every(route=>station.oneWay.has(route));
-        crossings.push({offset,width,color:lane.color,oneWay});
+      if(lane.routes.some(route=>matching.includes(route))){
+        crossings.push({offset,color:lane.color});
       }
     }
   }
@@ -1890,11 +1882,19 @@ function paintStopCapsule(context,stop,x,y,pad,edges,stroke){
   // Measure both ends from the outer edges of the actual ribbons.
   const padding=1.35*ink;
   const span=low<=high?(high-low)/2+padding:2.5*ink;
-  const r=Math.min(span,2.55*ink);
+  const r=high-low>widest+.5*ink?Math.min(span,2.55*ink):span;
+  if(!crossings.length&&matching.length){
+    const serviceColors=new Set(matching.map(route=>colors[route]).filter(Boolean));
+    crossings.push({offset:mid,color:serviceColors.size===1?serviceColors.values().next().value:'#25433a'});
+  }
+  const markerColors=new Set(crossings.map(cross=>cross.color));
+  const stroke=markerColors.size===1?markerColors.values().next().value:'#25433a';
   context.save();
   context.translate(x+pad+nx*mid,y+pad+ny*mid);
   const angle=Math.atan2(ny,nx);
-  context.rotate(angle);context.beginPath();context.roundRect(-span,-r,2*span,2*r,r);
+  context.rotate(angle);context.beginPath();
+  if(span===r)context.arc(0,0,r,0,Math.PI*2);
+  else context.roundRect(-span,-r,2*span,2*r,r);
   context.fillStyle='white';context.fill();
   context.strokeStyle=stroke;context.lineWidth=.78*ink;context.stroke();
   if(crossings.length){
@@ -1921,20 +1921,14 @@ function paintStops(context,pad) {
   context.save();
   context.globalAlpha*=alpha;
   const adaptive=el('adaptiveStops').checked, edges=adaptive?capsuleLanes():null;
-  for(const stop of adaptive?adaptiveStations():data.stops) {
-    const routes=stop[3],tag=stop[4];
+  for(const stop of adaptiveStations()) {
+    const routes=stop[3];
     const matching=selected.size?routes.filter(r=>selected.has(r)):routes;
     if(!matching.length&&!selected.size)continue;
     if(!matching.length&&![...selected].some(route=>stop.station?.passingRoutes.has(route)))continue;
     const [x,y]=stopPoint(stop,stop.station?undefined:matching);
     if(x< -pad||x>width+pad||y< -pad||y>height+pad) continue;
-    const r=(matching.length>1?3.7:2.6)*stopSizeFactor(scale);
-    const stroke=matching.length===1?colors[matching[0]]:'#25433a';
-    if(stop.station)found.push(paintStopCapsule(context,stop,x,y,pad,edges,stroke));
-    else{
-      dot(x+pad,y+pad,r,tag==='confirmed'?'white':'#fff2cf',stroke,context);
-      found.push(stop);
-    }
+    found.push(paintStopCapsule(context,stop,x,y,pad,edges,matching));
   }
   context.restore();
   return alpha>=.2?found:[];
@@ -1968,7 +1962,6 @@ function drawLandmarks(){
        boxes.some(([a,b,r])=>left<r+12&&left+w>a-12&&Math.abs(top-b)<27)) continue;
     boxes.push([left,top,left+w]);
     dot(x,y,3,'#163936','white');
-    if(el('showStops').checked&&transitDetailOpacity()>=.2&&!el('adaptiveStops').checked&&!markers.includes(stop)) markers=[...markers,stop];
     ctx.strokeStyle='#fffffff5';ctx.lineWidth=4;ctx.strokeText(label,left,top+11);
     ctx.fillStyle='#163936';ctx.fillText(label,left,top+11);
   }
@@ -2378,10 +2371,7 @@ el('lanes').onchange=render;
 el('showAxes').onchange=()=>{hideMapHint();render();};el('axesRamps').onchange=render;
 el('allTurns').onchange=()=>{activeRibbon=null;details();render();};
 el('adaptiveStops').onchange=()=>{
-  if(el('adaptiveStops').checked){
-    el('showStops').checked=true;
-    if(activeStop&&!activeStop.terminus)activeStop=adaptiveStopForRaw(activeStop);
-  }else if(activeStop?.station)activeStop=activeStop.station.stops[0];
+  if(el('adaptiveStops').checked)el('showStops').checked=true;
   el('adaptiveStopLegend').hidden=!el('adaptiveStops').checked;
   hideMapHint();list();details();render();
 };
