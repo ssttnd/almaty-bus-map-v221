@@ -6815,20 +6815,26 @@ const terminalLabs=new Map();
         return [Math.min(low,offset-pair.w/2),Math.max(high,offset+pair.w/2)];
       },[Infinity,-Infinity]);
       const [left,right]=bounds(lower,tx,ty);
-      const [top,bottom]=bounds(upper,-ty,tx);
+      const start=left-casing,end=right+casing;
       const corner=(a,b)=>[x+a*tx-b*ty,y+a*ty+b*tx];
-      const cover=ringShape([
-        corner(left-casing,top),corner(right+casing,top),
-        corner(right+casing,bottom),corner(left-casing,bottom)
-      ]);
-      context.save();
-      context.clip(cover);
-      context.fillStyle='#fff';context.fill(cover);
-      context.lineCap='butt';
-      for(const pair of upper){
-        context.strokeStyle=pair.color;context.lineWidth=pair.w;context.stroke(pair.path);
+      const normalAt=(pair,along)=>{
+        const ax=pair.pa[0]-x,ay=pair.pa[1]-y;
+        const dx=pair.pb[0]-pair.pa[0],dy=pair.pb[1]-pair.pa[1];
+        const fraction=(along-ax*tx-ay*ty)/(dx*tx+dy*ty);
+        return -(ax+dx*fraction)*ty+(ay+dy*fraction)*tx;
+      };
+      upper.sort((a,b)=>normalAt(a,0)-normalAt(b,0));
+      context.fillStyle='#fff';
+      for(let i=1;i<upper.length;i++){
+        const a=upper[i-1],b=upper[i];
+        const top=s=>normalAt(a,s)+a.w/2+.025;
+        const bottom=s=>normalAt(b,s)-b.w/2-.025;
+        if(bottom(start)<=top(start)||bottom(end)<=top(end))continue;
+        context.fill(ringShape([
+          corner(start,top(start)),corner(end,top(end)),
+          corner(end,bottom(end)),corner(start,bottom(start))
+        ]));
       }
-      context.restore();
     }
     // One perpendicular stop bar for a whole terminating bundle.
     // A service ending on a continuing lane gets no artificial spur.
