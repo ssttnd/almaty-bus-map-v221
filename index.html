@@ -2201,7 +2201,12 @@ function stopOnLanes(candidates,edges,matching,x,y,tx,ty){
     return s>=Math.min(...at)&&s<=Math.max(...at)&&stationCrossing(lane,x+s*tx,y+s*ty,tx,ty)||runsThrough(lane,x+s*tx,y+s*ty,tx,ty);
   };
   if(own.some(l=>l.routes.some(r=>matching.includes(r)))&&own.every(lane=>[-room,0,room].every(s=>straight(lane,s))))return null;
-  for(const edge of candidates)for(const lane of mine(edges.get(edge)||[])){
+  // A line that ends here carries on to its stop, not stops short of it: the
+  // mark takes its place on the street the line comes by.
+  const serving=route=>[...candidates].filter(edge=>(edges.get(edge)||[]).some(l=>l.routes.includes(route)));
+  const last=[...new Set(matching.map(serving).filter(list=>list.length===1).flat())];
+  const home=candidates.size>1&&last.length===1&&matching.every(route=>serving(route).includes(last[0]))&&last[0];
+  for(const edge of home!==false?[home]:candidates)for(const lane of mine(edges.get(edge)||[])){
     if(stationCrossing(lane,x,y,tx,ty))found=true;
     const at=lane.line.map(([a,b])=>(a-x)*tx+(b-y)*ty),low=Math.min(...at),high=Math.max(...at);
     const gap=Math.min(3,(high-low)/2),s=low+gap>0?low+gap:high-gap<0?high-gap:0;
@@ -6532,7 +6537,9 @@ const terminalLabs=new Map();
         const docked=!side&&routes.length>1&&e.colorCount<=3&&Math.abs(ux)>.7;
         const dock=docked?(ux>0?0:1):.5;
         const steps=t.diamond||t.kind==='stub'||routes.length===1?[0,2,4,6,8,11,14,17]:[0,2,4];
-        const centered=steps.map(d=>({f:dock,target:[ox+(axial+d*ink)*u,oy+(axial+d*ink)*v]}));
+        // Close to its own bar with little air beside it is better than roomy
+        // and far away, where it no longer reads as the sign of that bar.
+        const centered=steps.flatMap(d=>[false,true].map(close=>({f:dock,close,target:[ox+(axial+d*ink)*u,oy+(axial+d*ink)*v]})));
         // Level with the bar also where the pocket is narrow; failing that,
         // as near to level as its neighbours allow.
         if(!side&&Math.abs(ux)>.7)centered.push(...[0,1,-1,2,-2,3,-3,4,-4,5,-5].flatMap(slide=>[0,2].map(d=>({f:dock,close:true,
@@ -8027,10 +8034,9 @@ const terminalLabs=new Map();
       }
       if(!union)return;
       const transform=context.getTransform();
-      // Size relative to the local ribbon, so a compact triangular
-      // pocket stays filled as the map zooms, but large islands remain.
-      const ribbonW=Math.max(...layer.items.map(p=>Math.max(p.la.w,p.lb.w)));
-      const smallArea=4.65*ribbonW*ribbonW,maxArea=6.2*ribbonW*ribbonW;
+      // Only a pinhole is filled, one narrower than a single line. A real
+      // triangle stays open: filled, it hid the streets under the junction.
+      const pinhole=.7*unit;
       for(const polygon of union)for(const hole of polygon.slice(1)){
         const ring=hole.slice(0,-1);
         if(ring.length<3)continue;
@@ -8039,11 +8045,9 @@ const terminalLabs=new Map();
           const [x,y]=ring[i].map((v,k)=>v-ref[k]),[u,v]=ring[(i+1)%ring.length].map((v,k)=>v-ref[k]);
           const a=x*v-y*u;area2+=a;cx+=(x+u)*a;cy+=(y+v)*a;
         }
-        const area=Math.abs(area2)/2;if(area<.015||area>maxArea)continue;
-        // The expanded limit is for compact closed triangles only;
-        // a broad island stays empty even when its tip makes its area small.
-        if(area>smallArea&&ring.some(p=>ring.some(q=>
-          Math.hypot(p[0]-q[0],p[1]-q[1])>4.8*ribbonW)))continue;
+        const area=Math.abs(area2)/2;
+        const around=ring.reduce((n,p,k)=>{const q=ring[(k+1)%ring.length];return n+Math.hypot(p[0]-q[0],p[1]-q[1]);},0);
+        if(area<.015||2*area>pinhole*around)continue;
         const path=ringShape(ring);
         // Overlap the internal casing by two CSS pixels per side.
         // Clip to this joined contour so no paint can enter an open
