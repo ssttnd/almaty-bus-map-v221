@@ -5954,8 +5954,8 @@ const terminalLabs=new Map();
       const exit=hint[0]*barV[0]+hint[1]*barV[1]>=0?barV:barV.map(v=>-v);
       const zetkinPair=t.routes.length===2&&t.routes.includes('13')&&t.routes.includes('74')&&
         Math.hypot(t.x/scale-76863,t.y/scale-28497)<50;
-      const east=barU[0]>0?barU:barU.map(v=>-v);
-      const sameSide=zetkinPair?[{u:east,facing:1}]:stub?[{u:exit,facing:1},{u:barU,facing:0},{u:barU.map(x=>-x),facing:0}]:sides;
+      const below=barV[1]>0?barV:barV.map(v=>-v);
+      const sameSide=zetkinPair?[{u:below,facing:1}]:stub?[{u:exit,facing:1},{u:barU,facing:0},{u:barU.map(x=>-x),facing:0}]:sides;
       const fullShapes=new Map();
       const layout=()=>{
        let best=null;
@@ -6270,7 +6270,7 @@ const terminalLabs=new Map();
        const inkOffset=(chipHalfHeight(rows[0])-chipHalfHeight(rows.at(-1)))/2;
        rows.forEach((row,j)=>{
         let a=-rw/2+sidePad;
-        if(table==='rows'){
+        if(table==='rows'&&!frame.headline?.inline){
           const width=widthOf(row);
           // A name can make the outer shield wider than the numbers.
           // Align to the real frame edge on the side facing the cap.
@@ -6354,8 +6354,9 @@ const terminalLabs=new Map();
       const {entry:e,t,routes,w,h,sidePad,mono,chipHeight}=p,{x,y,c,s}=e.body;
       const size=font*.92;
       let frame={left:-w/2,top:-h/2,w,h,headline:null};
-      const names=routes.length===2&&routes.includes('13')&&routes.includes('74')&&
-        Math.hypot(t.x/scale-76863,t.y/scale-28497)<50?['Ж/д мост']:terminalTitleOptions(t,routes);
+      const bridge=routes.length===2&&routes.includes('13')&&routes.includes('74')&&
+        Math.hypot(t.x/scale-76863,t.y/scale-28497)<50;
+      const names=bridge?['Ж/д мост']:terminalTitleOptions(t,routes);
       context.save();context.font='750 '+size+'px system-ui';
       context.textAlign='center';context.textBaseline='middle';
       for(const text of names){
@@ -6373,7 +6374,7 @@ const terminalLabs=new Map();
         // Only a right-hand dock gets the number on the right. A
         // top/bottom dock reads left to right, regardless of rounding.
         const right=lateralDock?Math.sign(across):ux<-.55?-1:1;
-        const shapes=routes.length===1?[right]:[0];
+        const shapes=bridge?[1]:routes.length===1?[right]:[0];
         for(const side of shapes){
         const numberMargin=mono?groupPad-sidePad+chipPad:0;
         const numberHalf=w/2-sidePad+(mono?chipPad:0);
@@ -6393,6 +6394,10 @@ const terminalLabs=new Map();
         const dock=docked?(ux>0?0:1):.5;
         const steps=t.diamond||t.kind==='stub'||routes.length===1?[0,2,4,6,8,11,14,17]:[0,2,4];
         const centered=steps.map(d=>({f:dock,target:[ox+(axial+d*ink)*u,oy+(axial+d*ink)*v]}));
+        if(bridge){
+          // Centre the two numbers below the bar, with the name on their right.
+          centered.unshift({f:0,target:[x+extraW*c/2,y+extraW*s/2]});
+        }
         // Beside a bend, slide along the bar before opening a larger gap.
         if(!side&&Math.abs(uy)>.9&&routes.length>=4&&e.lateral){
           const sign=Math.sign((x-ox)*c+(y-oy)*s);
@@ -6450,7 +6455,7 @@ const terminalLabs=new Map();
           const body={x:X,y:Y,c,s,w:W,h:H},box=rect(X,Y,W*Math.abs(c)+H*Math.abs(s)+3,W*Math.abs(s)+H*Math.abs(c)+3);
           if(info.some(b=>b!==e&&overlaps(box,b.box)&&!separated(body,b.body)))continue;
           if(obstacles.some(q=>hits(box,q,body)))continue;
-          if(routes.length<6){
+          if(routes.length<6&&!bridge){
             // A small shield only gets a name in an open pocket. Its own
             // docking stroke may touch the reserve, neighbouring lines may not.
             const margin=(pocket&&routes.length===1?4:8)*ink;
