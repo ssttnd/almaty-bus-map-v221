@@ -7512,13 +7512,15 @@ const terminalLabs=new Map();
           path.lineTo(b[0],b[1]);
           if(theta<.36)keepTrack(p,[a,b]);
         }
-        else if((p.direct||theta<.025&&Math.abs(p.la.w-p.lb.w)<.03)&&
+        else if((p.direct||theta<.025&&Math.abs(p.la.w-p.lb.w)<.03||
+          !perRoute&&p.la.id===p.lb.id&&p.common.includes('4')&&p.common.includes('250')&&
+          Math.hypot(LG.nodes[ends[p.ka].node][0]-67713,LG.nodes[ends[p.ka].node][1]-43445)<3)&&
           (th<(p.chordLimit??.038)||p.la.edge===417&&p.lb.edge===580&&p.common.includes('101')&&th<.05)&&
           Math.abs((b[1]-a[1])*p.dA[0]-(b[0]-a[0])*p.dA[1])<
           Math.max(.8,unit*.135,gap*Math.sin(th)*.8+unit*.10,
             // For 137 the short reviewed join fits between its neighbours.
             // Treat the tangent mismatch as a chord, not a lane change.
-            !perRoute&&p.common.includes('137')&&p.la.id===p.lb.id&&
+            !perRoute&&(p.common.includes('137')||p.common.includes('4')&&p.common.includes('250'))&&p.la.id===p.lb.id&&
               Math.hypot(LG.nodes[ends[p.ka].node][0]-67713,LG.nodes[ends[p.ka].node][1]-43445)<3?unit*.65:0)){
           // A tiny difference between road tangents is not a lane
           // change: one chord avoids an artificial S at long fronts.
