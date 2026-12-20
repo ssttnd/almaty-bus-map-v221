@@ -6148,7 +6148,7 @@ const terminalLabs=new Map();
                 // At a broad transverse cap, keep one column per physical lane.
                 const aligned=capAligned&&palette.length>=4&&routes.length>=8;
                 const sparseTable=aligned?(columns&&table&&!mix?0:180):preserveArman?0:blanks*11;
-                const cost=index*9+portrait+sparseTable+(rowwise?1:0)+(singleFile?100:0)+(wantTable&&!table?48:0)+(mix?5:0)-(halve?60:0)+orientationCost+(1-facing)*(stub?50:13)+inset*.65+Math.abs(lateral)*.85;
+                const cost=index*9+portrait+sparseTable+(rowwise?1:0)+(singleFile?100:0)+(wantTable&&!table?48:0)+(mix?5:0)-(halve?60:0)+orientationCost+(1-facing)*(stub?50:13)+inset*(stub&&routes.length>=4?3:.65)+Math.abs(lateral)*.85;
                 if(best&&cost>=best.cost)continue;
                 const d=half+inset,x=t.x+u[0]*d+side[0]*lateral,y=t.y+u[1]*d+side[1]*lateral;
                 const box=rect(x,y,w*Math.abs(c)+h*Math.abs(s)+3,w*Math.abs(s)+h*Math.abs(c)+3);
@@ -6393,6 +6393,17 @@ const terminalLabs=new Map();
         const dock=docked?(ux>0?0:1):.5;
         const steps=t.diamond||t.kind==='stub'||routes.length===1?[0,2,4,6,8,11,14,17]:[0,2,4];
         const centered=steps.map(d=>({f:dock,target:[ox+(axial+d*ink)*u,oy+(axial+d*ink)*v]}));
+        // Beside a bend, slide along the bar before opening a larger gap.
+        if(!side&&Math.abs(uy)>.9&&routes.length>=4&&e.lateral){
+          const sign=Math.sign((x-ox)*c+(y-oy)*s);
+          const close=[];
+          for(const d of [3,4,5])for(const shift of [0,4,8,12,16]){
+            const run=extent+d*ink,off=sign*(Math.abs(e.lateral)+shift*ink);
+            if(Math.abs(off)>W/2-5*ink)continue;
+            close.push({f:dock,target:[ox+run*u+off*c,oy+run*v+off*s]});
+          }
+          centered.unshift(...close);
+        }
         // Try the other side of an inline stop on the same normal before
         // dropping the entire sign into the next street block.
         if(side&&t.diamond&&t.reference&&Math.abs(ux)>.75){
