@@ -835,7 +835,7 @@ main{--rail-x:max(14px,calc(env(safe-area-inset-left) + 8px));--rail-y:max(14px,
 <aside id="mapPanel" class="map-glass" aria-labelledby="panelTitle" hidden>
   <div class="panel-heading"><h2 id="panelTitle">Маршруты</h2><button id="dockClose" type="button" aria-label="Закрыть панель"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"/></svg></button></div>
   <div id="lookupPanel"><div id="results"></div> <details id="routePanel" open><summary>Маршруты</summary><div id="routeList" aria-label="Маршруты"></div></details></div>
-  <details id="settings" open><summary>Слои и оформление</summary><div class="settings-body"><fieldset><legend>На карте</legend><label><input id="showBasemap" type="checkbox" autocomplete="off" checked> Подложка</label><label><input id="showStops" type="checkbox" autocomplete="off"> Показать остановки</label><label><input id="adaptiveStops" autocomplete="off" type="checkbox"> Адаптивные остановки (эксперимент)</label><small id="adaptiveStopLegend" hidden>Пунктир — проезд без остановки. Стрелка внутри плашки — остановка только в указанном направлении.</small><label><input id="showTermini" type="checkbox" autocomplete="off"> Конечные</label><label><input id="showTerminalBadges" type="checkbox" checked> Номера на конечных</label><label><input id="showArrows" type="checkbox" autocomplete="off" checked> Стрелки направления</label><label>Приглушить подложку<input id="veil" type="range" min="0" max="0.85" step="0.05" value="0.45"></label></fieldset><fieldset><legend>Линии</legend><label><input id="lanes" type="checkbox" autocomplete="off"> Отдельные полосы маршрутов</label><label>Промежутки (проба)<select id="gapMode" autocomplete="off"><option value="plain">обычные</option><option value="some" selected>одинаковые где можно</option><option value="all">одинаковые везде</option></select></label></fieldset><fieldset data-advanced><legend>Дополнительно</legend><label id="offlineToggle" hidden><input id="forceOffline" type="checkbox" autocomplete="off"> Автономная подложка вместо OSM</label></fieldset><input id="showAxes" type="checkbox" autocomplete="off" hidden><input id="axesRamps" type="checkbox" autocomplete="off" hidden><input id="allTurns" type="checkbox" autocomplete="off" checked hidden><input id="newTermini" type="checkbox" autocomplete="off" checked hidden></div></details>
+  <details id="settings" open><summary>Слои и оформление</summary><div class="settings-body"><fieldset><legend>На карте</legend><label><input id="showBasemap" type="checkbox" autocomplete="off" checked> Подложка</label><label><input id="showStops" type="checkbox" autocomplete="off"> Показать остановки</label><label><input id="adaptiveStops" autocomplete="off" type="checkbox"> Адаптивные остановки (эксперимент)</label><small id="adaptiveStopLegend" hidden>● Остановка · ○ Только в одну сторону · Без кружка — проезд мимо. Для проверки отдельного маршрута выберите его номер.</small><label><input id="showTermini" type="checkbox" autocomplete="off"> Конечные</label><label><input id="showTerminalBadges" type="checkbox" checked> Номера на конечных</label><label><input id="showArrows" type="checkbox" autocomplete="off" checked> Стрелки направления</label><label>Приглушить подложку<input id="veil" type="range" min="0" max="0.85" step="0.05" value="0.45"></label></fieldset><fieldset><legend>Линии</legend><label><input id="lanes" type="checkbox" autocomplete="off"> Отдельные полосы маршрутов</label><label>Промежутки (проба)<select id="gapMode" autocomplete="off"><option value="plain">обычные</option><option value="some" selected>одинаковые где можно</option><option value="all">одинаковые везде</option></select></label></fieldset><fieldset data-advanced><legend>Дополнительно</legend><label id="offlineToggle" hidden><input id="forceOffline" type="checkbox" autocomplete="off"> Автономная подложка вместо OSM</label></fieldset><input id="showAxes" type="checkbox" autocomplete="off" hidden><input id="axesRamps" type="checkbox" autocomplete="off" hidden><input id="allTurns" type="checkbox" autocomplete="off" checked hidden><input id="newTermini" type="checkbox" autocomplete="off" checked hidden></div></details>
   <section id="details"></section>
 </aside><div id="stage"><canvas id="map" aria-label="Интерактивная карта маршрутов Алматы"></canvas>
 
@@ -1851,25 +1851,17 @@ function stationAxis(station,edges,x,y){
   }
   return axis;
 }
-function paintStopStatus(context,cross,at,angle,r,ink){
-  const direction=cross.angle-angle, length=r+3*ink;
-  const fx=Math.cos(direction),fy=Math.sin(direction);
-  context.strokeStyle=cross.color;
-  context.lineWidth=Math.min(2.2*ink,cross.width);
-  if(cross.passing){
-    context.setLineDash([2*ink,2*ink]);
-    context.beginPath();context.moveTo(at-fx*length,-fy*length);
-    context.lineTo(at+fx*length,fy*length);context.stroke();
-  }
-  if(cross.heading){
-    context.setLineDash([]);
-    const dx=fx*cross.heading,dy=fy*cross.heading;
-    const size=Math.min(3*ink,r*.75), half=size*.65;
-    context.beginPath();context.moveTo(at-size*dx,-size*dy);
-    context.lineTo(at+size*dx,size*dy);
-    context.moveTo(at-half*dy,half*dx);
-    context.lineTo(at+size*dx,size*dy);
-    context.lineTo(at+half*dy,-half*dx);context.stroke();
+function paintStopStatus(context,cross,at,r,ink){
+  const radius=Math.min(r*.55,Math.max(1.1*ink,cross.width*.48));
+  context.beginPath();
+  context.arc(at,0,radius,0,Math.PI*2);
+  if(cross.oneWay){
+    context.lineWidth=Math.max(.6*ink,radius*.48);
+    context.strokeStyle=cross.color;
+    context.stroke();
+  }else{
+    context.fillStyle=cross.color;
+    context.fill();
   }
 }
 function paintStopCapsule(context,stop,x,y,minRadius,pad,edges,stroke){
@@ -1889,12 +1881,11 @@ function paintStopCapsule(context,stop,x,y,minRadius,pad,edges,stroke){
       const {offset,width}=cross;
       low=Math.min(low,offset-width/2-1.2*ink);
       high=Math.max(high,offset+width/2+1.2*ink);
-      const passing=cross.routes.some(route=>station.passingRoutes.has(route));
-      const serves=cross.routes.filter(route=>station.served.has(route));
-      const sign=station.oneWay.get(serves[0]);
-      const sameDirection=sign&&serves.every(route=>station.oneWay.get(route)===sign);
-      const heading=sameDirection?sign*Math.sign(Math.cos(cross.angle)*tx+Math.sin(cross.angle)*ty):0;
-      if(passing||heading)crossings.push({...cross,passing,heading});
+      const served=lane.routes.filter(route=>station.served.has(route));
+      if(served.length){
+        const oneWay=served.every(route=>station.oneWay.has(route));
+        crossings.push({offset,width,color:lane.color,oneWay});
+      }
     }
   }
   const mid=low<=high?(low+high)/2:0;
@@ -1911,7 +1902,7 @@ function paintStopCapsule(context,stop,x,y,minRadius,pad,edges,stroke){
   context.strokeStyle=stroke;context.lineWidth=1.1*ink;context.stroke();
   if(crossings.length){
     context.clip();
-    for(const cross of crossings)paintStopStatus(context,cross,cross.offset-mid,angle,r,ink);
+    for(const cross of crossings)paintStopStatus(context,cross,cross.offset-mid,r,ink);
   }
   context.restore();
   return Object.assign([...stop],{
@@ -1936,7 +1927,8 @@ function paintStops(context,pad) {
   for(const stop of adaptive?adaptiveStations():data.stops) {
     const routes=stop[3],tag=stop[4];
     const matching=selected.size?routes.filter(r=>selected.has(r)):routes;
-    if(!matching.length)continue;
+    if(!matching.length&&!selected.size)continue;
+    if(!matching.length&&![...selected].some(route=>stop.station?.passingRoutes.has(route)))continue;
     const [x,y]=stopPoint(stop,stop.station?undefined:matching);
     if(x< -pad||x>width+pad||y< -pad||y>height+pad) continue;
     const r=(matching.length>1?3.7:2.6)*stopSizeFactor(scale);
