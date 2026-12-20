@@ -1476,7 +1476,7 @@ function ribbonColor(name){return data.palette[name]||'#b9c0c6';}
 function paintRoutes(context,pad){window.strokeLG(context,pad);}
 function dragPadding(){
   if(highDensityTouch.matches)return Math.min(144,Math.max(96,Math.ceil(Math.max(width,height)*.12)));
-  return Math.min(600,Math.max(260,Math.ceil(Math.max(width,height)*.52)));
+  return Math.min(280,Math.max(150,Math.ceil(Math.max(width,height)*.20)));
 }
 function cachedView(views,pad,style,paint){
   const sizeX=width+2*pad,sizeY=height+2*pad;
@@ -1571,10 +1571,11 @@ function bakeZoomInk(route,x,y,z,w,h){
     zoomInk=document.createElement('canvas');
     zoomInk.id='zoomInk';
     zoomInk.setAttribute('aria-hidden','true');
-    zoomInk.style.cssText=zoomTexture.style.cssText;zoomInk.style.display='none';zoomInk.hidden=true;
-    zoomTexture.after(zoomInk);
+    zoomInk.style.cssText='position:absolute;left:0;top:0;pointer-events:none;';zoomInk.style.display='none';zoomInk.hidden=true;
+    (zoomTexture||canvas).after(zoomInk);
   }
-  const density=Math.min(Math.max(2.15,ratio*1.7),Math.sqrt((highDensityTouch.matches?5800000:16000000)/(w*h)));
+  // Replay at screen resolution. CSS scales only the base map.
+  const density=ratio;
   const widthPx=Math.round(w*density),heightPx=Math.round(h*density);
   if(zoomInk.width!==widthPx)zoomInk.width=widthPx;
   if(zoomInk.height!==heightPx)zoomInk.height=heightPx;
@@ -1589,20 +1590,8 @@ function bakeZoomInk(route,x,y,z,w,h){
 }
 function positionZoomInk(sprite){
   if(!sprite.ink)return;
-  let ink=sprite.ink;
-  const place=p=>{
-    const f=scale/p.z;
-    return [(p.x-cx)*scale+(width-p.w*f)/2,(p.y-cy)*scale+(height-p.h*f)/2,f];
-  };
-  let [x,y,f]=place(ink);
-  const missing=x>.1||y>.1||x+ink.w*f<width-.1||y+ink.h*f<height-.1;
-  if(missing||f>Math.max(1.28,ink.density/ratio*.93)){
-    const pad=Math.min(162,Math.round(Math.max(width,height)*.18));
-    ink=bakeZoomInk(sprite.route,cx,cy,scale,width+2*pad,height+2*pad)||ink;
-    sprite.ink=ink;
-    [x,y,f]=place(ink);
-  }
-  zoomInk.style.transform='translate3d('+x+'px,'+y+'px,0) scale('+f+')';
+  bakeZoomInk(sprite.route,cx,cy,scale,width,height);
+  if(zoomTexture.previousElementSibling!==canvas)zoomTexture.after(zoomInk);
   zoomInk.hidden=false;zoomInk.style.display='block';
 }
 // Keep all transit geometry and hit paths in one reference frame.
@@ -1633,7 +1622,10 @@ function cachedRoutes(){
   // Terminal cut-outs never erase the base map, including during live zoom.
   const pad=zoomTimer?Math.min(225,Math.max(110,Math.ceil(Math.max(width,height)*.15))):!highDensityTouch.matches&&ratio>1.35?Math.min(220,dragPadding()):dragPadding();
   const style=routeLayerKey();
-  let view=zoomTimer&&liveRouteView(style);
+  let view=liveRouteView(style);
+  // Reuse the vector layout at rest as well, while its bounds still cover
+  // the viewport. Keep identifiers and hit testing in the source frame.
+  if(view&&!zoomTimer&&(!view.metadata.ink||!transitDetailOpacity()||view.scale===scale))view=null;
   if(!view){
     view=cachedView(routeViews,pad,style,paintTransitLayer);
     view.viewWidth=width;view.viewHeight=height;
@@ -1645,7 +1637,10 @@ function cachedRoutes(){
   routeShiftY=height/2-cy*scale;
   const p=routePlacement(view);
   routePreviewScale=p.factor*view.metadata.factor;
-  blitView(view.canvas,p.x,p.y,p.w,p.h);
+  if(view.metadata.ink&&view.scale!==scale&&transitDetailOpacity()){
+    bakeZoomInk(view,cx,cy,scale,width,height);
+    ctx.drawImage(zoomInk,0,0,width,height);
+  }else blitView(view.canvas,p.x,p.y,p.w,p.h);
 }
 function dot(x,y,r,fill,stroke,context=ctx) {
   context.beginPath();context.arc(x,y,r,0,2*Math.PI);
@@ -2835,7 +2830,7 @@ function buildZoomSprite(anchor,key){
       if(veil>0){out.fillStyle='rgba(246,247,243,'+veil+')';out.fillRect(0,0,w,h);}
     }
   }
-  const ink=bakeZoomInk(route,x,y,z,w,h);
+  const ink=!!route.metadata.ink;
   if(!ink)out.drawImage(route.canvas,...place(route));
   return {x,y,z,w,h,pad,key,ink,route};
 }
@@ -2852,7 +2847,7 @@ function advanceWheel(t){
     cx=g.x;cy=g.y;scale=g.z;wheelTarget=null;wheelFrameTime=0;
     return;
   }
-  const w=-Math.expm1(-dt/37);
+  const w=-Math.expm1(-dt/26);
   const z=scale*Math.exp(w*diff);
   // Interpolate the geographic center in inverse scale so that the point
   // under a stationary cursor stays fixed at every intermediate frame.
@@ -2959,7 +2954,7 @@ function zoom(f,x=width/2,y=height/2,live=false,soften=false){
     cx=aim.x;cy=aim.y;scale=aim.z;
     wheelTarget=null;wheelFrameTime=0;
   }
-  if(live){clearTimeout(zoomTimer);zoomTimer=setTimeout(finishZoom,105);}
+  if(live){clearTimeout(zoomTimer);zoomTimer=setTimeout(finishZoom,70);}
   render();
 }
 function hitStop(x,y){
@@ -5989,10 +5984,10 @@ const terminalLabs=new Map();
       // A render can shorten the badge or glide away along the same axis,
       // but no zoom frame should reselect its side, tilt, or sideways slot.
       const exit=hint[0]*barV[0]+hint[1]*barV[1]>=0?barV:barV.map(v=>-v);
-      const zetkinStack=t.routes.length===2&&t.routes.includes('13')&&t.routes.includes('74')&&
+      const zetkinPair=t.routes.length===2&&t.routes.includes('13')&&t.routes.includes('74')&&
         Math.hypot(t.x/scale-76863,t.y/scale-28497)<50;
       const east=barU[0]>0?barU:barU.map(v=>-v);
-      const sameSide=zetkinStack?[{u:east,facing:1}]:stub?[{u:exit,facing:1},{u:barU,facing:0},{u:barU.map(x=>-x),facing:0}]:sides;
+      const sameSide=zetkinPair?[{u:east,facing:1}]:stub?[{u:exit,facing:1},{u:barU,facing:0},{u:barU.map(x=>-x),facing:0}]:sides;
       const fullShapes=new Map();
       const layout=()=>{
        let best=null;
@@ -6011,7 +6006,7 @@ const terminalLabs=new Map();
        if(wantTable)plans.unshift(...widths.flatMap((w,i)=>[{w,index:i,table:true},{w,index:i,table:true,mix:true},{w,index:i,table:true,halve:true},{w,index:i,table:true,mix:true,halve:true}]));
        const preserveArman=['34','64','101','77','135'].every(r=>routes.includes(r))&&
          Math.hypot(t.x/scale-72678,t.y/scale-44886)<160;
-       if(wantTable&&routes.length>=5&&!zetkinStack&&!preserveArman)
+       if(wantTable&&routes.length>=5&&!zetkinPair&&!preserveArman)
          plans.unshift(...widths.flatMap((w,i)=>[{w,index:i,table:true,rowwise:true},{w,index:i,table:true,mix:true,rowwise:true}]));
        // Up to three colours read as one row, with the original chips.
        // Keep stacked alternatives for places where the full row will not fit.
@@ -6026,7 +6021,7 @@ const terminalLabs=new Map();
          const pair=smallBlueViolet.sort((a,b)=>terminalShadeDistance(...a)-terminalShadeDistance(...b))[0];
          plans.unshift({w:widths[0],index:-3,table:true,pairedRows:[pair]});
        }
-       if(routes.length>1&&palette.length<=3&&!zetkinStack)
+       if(routes.length>1&&palette.length<=3&&!zetkinPair)
          plans.unshift({w:172*ink,index:-5,table:wantTable,oneRow:true});
        // The free pocket by the park supports a wider badge: separate
        // caption, then the four same-colour routes in one uninterrupted band.
@@ -6054,10 +6049,10 @@ const terminalLabs=new Map();
          // A ninety-degree placement change must also transpose the bands.
          for(const {index,w:rowBudget,table,mix,halve,flatBand,pairedRows,oneRow,rowwise,reviewedRows} of plans){
           if(rowwise&&!capAligned)continue;
-          const columns=capAligned&&!zetkinStack&&!rowwise;
+          const columns=capAligned&&!zetkinPair&&!rowwise;
           const walk=columns?[c,s]:[-s,c];
           const order=(walk[0]*barU[0]+walk[1]*barU[1])*invert<0?palette.slice().reverse():palette;
-          if((table||oneRow)&&count!==routes.length||zetkinStack&&(!table||mix||halve))continue;
+          if((table||oneRow)&&count!==routes.length||zetkinPair&&(!table||mix||halve))continue;
           const capCols=Math.max(1,Math.floor((rowBudget-2*sidePad+gap)/(slot+gap)));
           const preferred=cells.length>=9?6:cells.length>=5?3:cells.length===4?2:cells.length;
           const cols=Math.max(1,Math.min(capCols,preferred));
@@ -6086,8 +6081,8 @@ const terminalLabs=new Map();
               const band=cells.filter(cell=>cell.c===c);
               if(band.length)rows.push(band);
             }
-          }else if(zetkinStack){
-            for(const r of ['74','13'])rows.push(cells.filter(c=>c.label===r));
+          }else if(zetkinPair){
+            rows.push(['13','74'].map(r=>cells.find(c=>c.label===r)));
           }else if(rowwise){
             for(const shade of order){
               const band=cells.filter(cell=>cell.c===shade);
@@ -6162,7 +6157,9 @@ const terminalLabs=new Map();
                 // Keep collision checks and the original track-colour chips.
                 const portrait=wantTable&&routes.length>=5?Math.max(0,rh-.6*rw)*1.15/ink:0;
                 const blanks=columns&&table?rows.flat().filter(cell=>cell.empty).length:0;
-                const sparseTable=preserveArman?0:blanks*11;
+                // At a broad transverse cap, keep one column per physical lane.
+                const aligned=capAligned&&palette.length>=4&&routes.length>=8;
+                const sparseTable=aligned?(columns&&table&&!mix&&!halve?0:180):preserveArman?0:blanks*11;
                 const cost=index*9+portrait+sparseTable+(rowwise?1:0)+(singleFile?100:0)+(wantTable&&!table?48:0)+(mix?5:0)-(halve?60:0)+orientationCost+(1-facing)*(stub?50:13)+inset*.65+Math.abs(lateral)*.85;
                 if(best&&cost>=best.cost)continue;
                 const d=half+inset,x=t.x+u[0]*d+side[0]*lateral,y=t.y+u[1]*d+side[1]*lateral;
@@ -8090,10 +8087,10 @@ const terminalLabs=new Map();
       t.routes[0]==='201'&&Math.hypot(t.x/scale-64936,t.y/scale-36093)<35);
     const badgeMark=(t,key)=>{
       const orman=inlineStopCap(t)&&t.routes[0]==='73';
-      const ink=markInk(),x=orman?t.x-2*ink:t.x,y=orman?t.y+1.5*ink:t.y;
+      const ink=markInk(),x=orman?t.x-2*ink:t.x,y=orman?t.y-3*ink:t.y;
       return {x,y,routes:t.routes,levelLabel:inlineStopCap(t)&&t.routes[0]==='201',
       bar:t.bars[0]&&[t.bars[0][0],t.bars.at(-1)[1]],key,edge:t.i,kind:t.kind,
-      name:t.i===LG.station?'Алматы-2':t.name,reference:orman?[x+10*ink,y-6*ink]:(t.reference??(t.kind==='stub'?t.branches[0]?.line[0]:null)),traces:t.branches,term:t};
+      name:t.i===LG.station?'Алматы-2':t.name,reference:orman?[x+10*ink,y-1.5*ink]:(t.reference??(t.kind==='stub'?t.branches[0]?.line[0]:null)),traces:t.branches,term:t};
     };
     context.save();context.globalAlpha*=termAlpha;
     if(!oldTermini&&termAlpha){
