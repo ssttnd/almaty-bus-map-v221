@@ -7299,7 +7299,18 @@ const terminalLabs=new Map();
     const nest=(visible,dA,dB,side)=>{
       const one=p=>side*(p.pa[1]*dA[0]-p.pa[0]*dA[1]),two=p=>side*(p.pb[1]*dB[0]-p.pb[0]*dB[1]);
       const inner=visible.reduce((m,p)=>one(p)>one(m)?p:m);
-      return p=>Math.max(0,Math.min(one(inner)-one(p),Math.max(0,two(inner)-two(p))));
+      const outside=p=>Math.max(0,Math.min(one(inner)-one(p),Math.max(0,two(inner)-two(p))));
+      outside.arms=p=>[one(inner)-one(p),two(inner)-two(p)];
+      return outside;
+    };
+    // The lanes round a corner may lie closer together on one arm than on the
+    // other. The smaller distance alone makes the outer bend too sharp: its
+    // radius grows by the mean of both, as far as its own arms allow.
+    const roundedReach=(p,outside,inner,th,reach,room)=>{
+      if(p.junction||p.bent||p.smoothedSplit||th<.36||th>2.3)return reach;
+      const [one,two]=outside.arms(p);
+      if(one<.5||two<.5)return reach;
+      return Math.max(reach,Math.min(room*.98,(inner+(one+two)/2)*Math.tan(th/2)));
     };
     const tips=new Map();
     for(const g of groups){
@@ -7560,7 +7571,8 @@ const terminalLabs=new Map();
           }
           const la=Math.hypot(X[0]-last[0],X[1]-last[1]),lb=Math.hypot(next[0]-X[0],next[1]-X[1]);
           const c=la&&lb?((X[0]-last[0])*(next[0]-X[0])+(X[1]-last[1])*(next[1]-X[1]))/la/lb:1;
-          const r=Math.min(reach,la,lb)/Math.max(.01,Math.tan(Math.acos(Math.max(-1,Math.min(1,c)))/2));
+          const full=la&&lb&&reach<Math.min(la,lb)?roundedReach(p,outside,inner,Math.acos(Math.max(-1,Math.min(1,c))),reach,Math.min(la,lb)):reach;
+          const r=Math.min(full,la,lb)/Math.max(.01,Math.tan(Math.acos(Math.max(-1,Math.min(1,c)))/2));
           if(r>.05&&c<.999)path.arcTo(...X,...next,r);else path.lineTo(...X);
           for(const q of to)path.lineTo(...q);
           stats.arcs++;
@@ -7633,7 +7645,8 @@ const terminalLabs=new Map();
             // Opposing turns then overlap at the stem instead of leaving a hole.
             const base=inner+outside(p),fit=Math.min(tA,tB)/tn;
             const soft=th>=.53&&th<=1.9&&smoothSplit(p);
-            const want=p.junction==='X'?0:p.junction==='T'?.65*p.w/tn:soft?Math.max(base,Math.min((th<.70?7:10)*unit,.8*fit)):base;
+            const plain=p.junction==='X'?0:p.junction==='T'?.65*p.w/tn:soft?Math.max(base,Math.min((th<.70?7:10)*unit,.8*fit)):base;
+            const want=!soft&&theta>=.36&&plain<fit?roundedReach(p,outside,inner,th,plain*tn,Math.min(tA,tB))/tn:plain;
             if(soft&&want>base+.1)p.smoothedSplit=true;
             const r=Math.min(want,fit);stats.arcs++;if(r>60&&stats.big.length<5) stats.big.push({n:ends[p.ka].node,x:p.la.edge,ex,y:p.lb.edge,ey,r,want,fit,th,tA,tB,dA:p.dA,dB:p.dB,a,b});if(r<rmin-.01) stats.clamped++;
             // Explicit tangent points avoid a backwards micro-segment
