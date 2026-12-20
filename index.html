@@ -2112,7 +2112,7 @@ function crossedBy(cx,cy,ax,ay,half,r,tx,ty){
   }
   return false;
 }
-const STOP_LINE='#304e45';
+const STOP_LINE='#304e45',STOP_DOT='#8a9a94';
 // The colour a service is drawn in right now.
 const lineInk=r=>selected.size||el('lanes').checked?colors[r]:window.LG_INK(r);
 const stopSteps=new WeakMap(),besideDrawn=new WeakMap();
@@ -2319,7 +2319,7 @@ function paintStopCapsule(context,stop,x,y,pad,edges,matching,step){
     context.save();context.beginPath();
     context.arc(x+pad+nx*at,y+pad+ny*at,size,0,Math.PI*2);
     context.strokeStyle='white';context.lineWidth=.9*ink;context.stroke();
-    context.fillStyle=stroke;context.fill();context.restore();
+    context.fillStyle=stroke===STOP_LINE?STOP_DOT:stroke;context.fill();context.restore();
   }
   return Object.assign([...stop],{
     station,capsule:{aside,nx,ny,mid:mid/scale,half:(span-r)/scale,radius:r/scale,routes:crossings.flatMap(c=>c.routes||[]),colors:crossings.map(c=>c.color)}
