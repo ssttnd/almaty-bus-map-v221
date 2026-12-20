@@ -835,7 +835,7 @@ main{--rail-x:max(14px,calc(env(safe-area-inset-left) + 8px));--rail-y:max(14px,
 <aside id="mapPanel" class="map-glass" aria-labelledby="panelTitle" hidden>
   <div class="panel-heading"><h2 id="panelTitle">Маршруты</h2><button id="dockClose" type="button" aria-label="Закрыть панель"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"/></svg></button></div>
   <div id="lookupPanel"><div id="results"></div> <details id="routePanel" open><summary>Маршруты</summary><div id="routeList" aria-label="Маршруты"></div></details></div>
-  <details id="settings" open><summary>Слои и оформление</summary><div class="settings-body"><fieldset><legend>На карте</legend><label><input id="showBasemap" type="checkbox" autocomplete="off" checked> Подложка</label><label><input id="showStops" type="checkbox" autocomplete="off"> Показать остановки</label><label><input id="adaptiveStops" autocomplete="off" type="checkbox"> Адаптивные остановки (эксперимент)</label><small id="adaptiveStopLegend" hidden>● Остановка · ○ Только в одну сторону · Без кружка — проезд мимо. Для проверки отдельного маршрута выберите его номер.</small><label><input id="showTermini" type="checkbox" autocomplete="off"> Конечные</label><label><input id="showTerminalBadges" type="checkbox" autocomplete="off"> Номера на конечных</label><label><input id="showArrows" type="checkbox" autocomplete="off" checked> Стрелки направления</label><label>Приглушить подложку<input id="veil" type="range" min="0" max="0.85" step="0.05" value="0.45"></label></fieldset><fieldset><legend>Линии</legend><label><input id="lanes" type="checkbox" autocomplete="off"> Отдельные полосы маршрутов</label><label>Промежутки (проба)<select id="gapMode" autocomplete="off"><option value="plain">обычные</option><option value="some" selected>одинаковые где можно</option><option value="all">одинаковые везде</option></select></label></fieldset><fieldset data-advanced><legend>Дополнительно</legend><label id="offlineToggle" hidden><input id="forceOffline" type="checkbox" autocomplete="off"> Автономная подложка вместо OSM</label></fieldset><input id="showAxes" type="checkbox" autocomplete="off" hidden><input id="axesRamps" type="checkbox" autocomplete="off" hidden><input id="allTurns" type="checkbox" autocomplete="off" checked hidden><input id="newTermini" type="checkbox" autocomplete="off" checked hidden></div></details>
+  <details id="settings" open><summary>Слои и оформление</summary><div class="settings-body"><fieldset><legend>На карте</legend><label><input id="showBasemap" type="checkbox" autocomplete="off" checked> Подложка</label><label><input id="showStops" type="checkbox" autocomplete="off"> Показать остановки</label><label><input id="adaptiveStops" autocomplete="off" type="checkbox"> Адаптивные остановки (эксперимент)</label><small id="adaptiveStopLegend" hidden>● Остановка · ○ Только в одну сторону · Без кружка — проезд мимо. Для проверки отдельного маршрута выберите его номер.</small><label><input id="showTermini" type="checkbox" autocomplete="off"> Конечные</label><label><input id="showTerminalBadges" type="checkbox" autocomplete="off" checked> Номера на конечных</label><label><input id="showArrows" type="checkbox" autocomplete="off" checked> Стрелки направления</label><label>Приглушить подложку<input id="veil" type="range" min="0" max="0.85" step="0.05" value="0.45"></label></fieldset><fieldset><legend>Линии</legend><label><input id="lanes" type="checkbox" autocomplete="off"> Отдельные полосы маршрутов</label><label>Промежутки (проба)<select id="gapMode" autocomplete="off"><option value="plain">обычные</option><option value="some" selected>одинаковые где можно</option><option value="all">одинаковые везде</option></select></label></fieldset><fieldset data-advanced><legend>Дополнительно</legend><label id="offlineToggle" hidden><input id="forceOffline" type="checkbox" autocomplete="off"> Автономная подложка вместо OSM</label></fieldset><input id="showAxes" type="checkbox" autocomplete="off" hidden><input id="axesRamps" type="checkbox" autocomplete="off" hidden><input id="allTurns" type="checkbox" autocomplete="off" checked hidden><input id="newTermini" type="checkbox" autocomplete="off" checked hidden></div></details>
   <section id="details"></section>
 </aside><div id="stage"><canvas id="map" aria-label="Интерактивная карта маршрутов Алматы"></canvas>
 
@@ -1941,6 +1941,7 @@ function paintStops(context,pad) {
   return alpha>=.2?found:[];
 }
 // Stop coordinates come from the same snapshot as the route list.
+const terminalNames=new Set([...originalTermini.values()].flatMap(t=>[...t.names]));
 const landmarks=[
   ['Ж/д вокзал "Алматы-1"','Алматы-1',1,-1],
   ['Ж/д вокзал "Алматы-2"','Алматы-2',-1,-1],
@@ -1961,7 +1962,7 @@ function drawLandmarks(){
   ctx.font='600 12px "Segoe UI",sans-serif';
   ctx.lineJoin='round';
   for(const [stop,label,dx,dy] of landmarks){
-    if(!stop) continue;
+    if(!stop||terminalNames.has(stop[2]))continue;
     const [x,y]=screen(...stop),w=ctx.measureText(label).width;
     const left=x+(dx>0?9:-9-w),top=y+(dy>0?6:-20);
     if(left<6||top<6||left+w>width-8||top>height-39||(left+w>width-68&&top<155)||
@@ -6877,12 +6878,7 @@ const terminalLabs=new Map();
         linkPaths.push({path,w:barW+4,routes:t.routes,color:'#173d40',kind:'Конечная'});
         terminalMarks.push(badgeMark(t,terminalBars.length-1));
         blocks.push({x:t.x,y:t.y,edge:t.i,routes:t.routes,bars:t.count,kind:t.kind,hit:t.hit,inside:t.inside,crossed:t.crossed,other:t.other,cuts:(t.cuts||[]).map(c=>c.lane),name:t.name});
-        if(t.i===LG.station&&scale>=.35&&t.kind==='bar'&&!el('showTerminalBadges').checked){
-          context.font='bold 13px system-ui';context.textAlign='center';
-          context.textBaseline='middle';context.lineWidth=4;
-          context.strokeStyle='white';context.fillStyle='#173d40';
-          context.strokeText('Алматы-2',t.x,t.y-16);context.fillText('Алматы-2',t.x,t.y-16);
-        }
+
       }
     }
     if(oldTermini&&termAlpha)for(const [k,rs] of termsAt){
@@ -6942,12 +6938,7 @@ const terminalLabs=new Map();
                                      [x-dy*(hi+capPad),y+dx*(hi+capPad)]]);
       holdCap(path,w,bars,terminating.map(l=>({point:l.line.at(end?-1:0),w:l.w,color:l.color})));
       linkPaths.push({path,w:w+4,routes,color:'#173d40',kind:'Конечная'});
-      if(i===LG.station&&scale>=.35){
-        context.font='bold 13px system-ui';context.textAlign='center';
-        context.textBaseline='middle';context.lineWidth=4;
-        context.strokeStyle='white';context.fillStyle='#173d40';
-        context.strokeText('Алматы-2',X,Y-16);context.fillText('Алматы-2',X,Y-16);
-      }
+
     }
     context.restore();
     window.LG_TERMS={blocks,opacity:termAlpha};
