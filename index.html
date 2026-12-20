@@ -6274,8 +6274,12 @@ const terminalLabs=new Map();
           const width=widthOf(row);
           // A name can make the outer shield wider than the numbers.
           // Align to the real frame edge on the side facing the cap.
-          if(towardX>.6)a=frame.left+frame.w-sidePad-width;
-          else if(towardX<-.6)a=frame.left+sidePad;
+          // A wide title may shift the final frame sideways from its initial axis.
+          const b=entry.body;
+          const along=(entry.origin[0]-b.x)*b.c+(entry.origin[1]-b.y)*b.s;
+          const dock=Math.abs(along)>=b.w/2?Math.sign(along):towardX;
+          if(dock>.6)a=frame.left+frame.w-sidePad-width;
+          else if(dock<-.6)a=frame.left+sidePad;
           else a=frame.left+(frame.w-width)/2;
         }
         const cy=mono&&!tintedMono?-rh/2+sidePad+rowHalfHeight(rows[0])+j*pitch:
