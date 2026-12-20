@@ -2832,7 +2832,7 @@ function paintPackedDetails(out,details,x,y,dx,dy,k){
   for(const [a,b,angle,label,color,font,w] of details.labels){
     const textSize=Math.min((w-1)*k,2.57*k);
     if(textSize<4.5||!visible(a,b,95))continue;
-    out.save();out.globalAlpha*=Math.min(1,(textSize-4.5)/2);
+    out.save();out.globalAlpha*=Math.min(1,(textSize-4.5)/.6);
     out.translate(a,b);out.rotate(angle);
     out.fillStyle=color;out.font=font;out.fillText(label,0,0);out.restore();
   }
@@ -2933,7 +2933,7 @@ function paintPackedVectors(target){
     ink.drawImage(staticCanvas,0,0,W,H);
     if(detail){
       ink.save();ink.setTransform(ratio*k,0,0,ratio*k,ratio*tx,ratio*ty);
-      ink.globalAlpha=.4+.6*ramp(.085,.14);
+      ink.globalAlpha=.4+.6*ramp(.085,.1);
       paintPackedDetails(ink,rows.details,x,y,dx,dy,k);
       ink.restore();
     }
