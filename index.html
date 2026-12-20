@@ -835,7 +835,7 @@ main{--rail-x:max(14px,calc(env(safe-area-inset-left) + 8px));--rail-y:max(14px,
 <aside id="mapPanel" class="map-glass" aria-labelledby="panelTitle" hidden>
   <div class="panel-heading"><h2 id="panelTitle">Маршруты</h2><button id="dockClose" type="button" aria-label="Закрыть панель"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"/></svg></button></div>
   <div id="lookupPanel"><div id="results"></div> <details id="routePanel" open><summary>Маршруты</summary><div id="routeList" aria-label="Маршруты"></div></details></div>
-  <details id="settings" open><summary>Слои и оформление</summary><div class="settings-body"><fieldset><legend>На карте</legend><label><input id="showBasemap" type="checkbox" autocomplete="off" checked> Подложка</label><label><input id="showStops" type="checkbox" autocomplete="off" checked> Показать остановки</label><small>● Остановка в обе стороны · ○ Остановка только в одном направлении · Без точки — проезд мимо.</small><label><input id="showTermini" type="checkbox" autocomplete="off"> Конечные</label><label><input id="showTerminalBadges" type="checkbox" autocomplete="off" checked> Номера на конечных</label><label><input id="showArrows" type="checkbox" autocomplete="off" checked> Стрелки направления</label><label>Приглушить подложку<input id="veil" type="range" min="0" max="0.85" step="0.05" value="0.45"></label></fieldset><fieldset><legend>Линии</legend><label><input id="lanes" type="checkbox" autocomplete="off"> Отдельные полосы маршрутов</label><label>Промежутки (проба)<select id="gapMode" autocomplete="off"><option value="plain">обычные</option><option value="some" selected>одинаковые где можно</option><option value="all">одинаковые везде</option></select></label></fieldset><fieldset data-advanced><legend>Дополнительно</legend><label id="offlineToggle" hidden><input id="forceOffline" type="checkbox" autocomplete="off"> Автономная подложка вместо OSM</label></fieldset><input id="showAxes" type="checkbox" autocomplete="off" hidden><input id="axesRamps" type="checkbox" autocomplete="off" hidden><input id="allTurns" type="checkbox" autocomplete="off" checked hidden><input id="newTermini" type="checkbox" autocomplete="off" checked hidden></div></details>
+  <details id="settings" open><summary>Слои и оформление</summary><div class="settings-body"><fieldset><legend>На карте</legend><label><input id="showBasemap" type="checkbox" autocomplete="off" checked> Подложка</label><label><input id="showStops" type="checkbox" autocomplete="off" checked> Показать остановки</label><label><input id="showTermini" type="checkbox" autocomplete="off"> Конечные</label><label><input id="showTerminalBadges" type="checkbox" autocomplete="off" checked> Номера на конечных</label><label><input id="showArrows" type="checkbox" autocomplete="off" checked> Стрелки направления</label><label>Приглушить подложку<input id="veil" type="range" min="0" max="0.85" step="0.05" value="0.45"></label></fieldset><fieldset><legend>Линии</legend><label><input id="lanes" type="checkbox" autocomplete="off"> Отдельные полосы маршрутов</label><label>Промежутки (проба)<select id="gapMode" autocomplete="off"><option value="plain">обычные</option><option value="some" selected>одинаковые где можно</option><option value="all">одинаковые везде</option></select></label></fieldset><fieldset data-advanced><legend>Дополнительно</legend><label id="offlineToggle" hidden><input id="forceOffline" type="checkbox" autocomplete="off"> Автономная подложка вместо OSM</label></fieldset><input id="showAxes" type="checkbox" autocomplete="off" hidden><input id="axesRamps" type="checkbox" autocomplete="off" hidden><input id="allTurns" type="checkbox" autocomplete="off" checked hidden><input id="newTermini" type="checkbox" autocomplete="off" checked hidden></div></details>
   <section id="details"></section>
 </aside><div id="stage"><canvas id="map" aria-label="Интерактивная карта маршрутов Алматы"></canvas>
 
@@ -6797,6 +6797,38 @@ const terminalLabs=new Map();
       drawn.push(...layer.items);inked.set(kin,drawn);
       for(const p of layer.items)closeSeams(p,drawn);
       for(const p of layer.items){linkPaths.push(p);addTo(p.common,p.path);}
+    }
+    // At Gogol and Baitursynova the east-west bundle crosses as a unit.
+    // Keep the gaps between its ribbons opaque across the north-south bundle.
+    const gogolCrossing=710;
+    const gogol=groups.find(group=>group.n===gogolCrossing&&group.theta<.36&&
+      group.pairs.some(pair=>Math.abs(pair.dA[0])>.9));
+    const baitursynova=groups.find(group=>group.n===gogolCrossing&&group.theta<.36&&
+      group.pairs.some(pair=>Math.abs(pair.dA[1])>.9));
+    const upper=gogol?.pairs.filter(pair=>!pair.secondary&&pair.path)||[];
+    const lower=baitursynova?.pairs.filter(pair=>!pair.secondary&&pair.path)||[];
+    if(!perRoute&&upper.length>1&&lower.length){
+      const [x,y]=LG.nodes[gogolCrossing].map(value=>value*scale);
+      const [tx,ty]=upper[0].dA;
+      const bounds=(pairs,ux,uy)=>pairs.reduce(([low,high],pair)=>{
+        const offset=(pair.pa[0]-x)*ux+(pair.pa[1]-y)*uy;
+        return [Math.min(low,offset-pair.w/2),Math.max(high,offset+pair.w/2)];
+      },[Infinity,-Infinity]);
+      const [left,right]=bounds(lower,tx,ty);
+      const [top,bottom]=bounds(upper,-ty,tx);
+      const corner=(a,b)=>[x+a*tx-b*ty,y+a*ty+b*tx];
+      const cover=ringShape([
+        corner(left-casing,top),corner(right+casing,top),
+        corner(right+casing,bottom),corner(left-casing,bottom)
+      ]);
+      context.save();
+      context.clip(cover);
+      context.fillStyle='#fff';context.fill(cover);
+      context.lineCap='butt';
+      for(const pair of upper){
+        context.strokeStyle=pair.color;context.lineWidth=pair.w;context.stroke(pair.path);
+      }
+      context.restore();
     }
     // One perpendicular stop bar for a whole terminating bundle.
     // A service ending on a continuing lane gets no artificial spur.
