@@ -6006,6 +6006,11 @@ const terminalLabs=new Map();
          if(new Set(pairs.flat()).size===4&&pairs.every(([a,b])=>compatibleTerminalBands(a,b)))
            plans.unshift({w:widths[0],index:-8,table:true,pairedRows:pairs});
        }
+       // Three individual chips fit beside each other under a wider title.
+       // Preserve the colour of each number and the order at the bar.
+       const singles=palette.filter(c=>groups.get(c).length===1);
+       if(singles.length===3&&palette.length===4&&routes.length>=6&&!preferColumns)
+         plans.unshift({w:widths[0],index:-7,table:true,pairedRows:[singles]});
        if(routes.length>=16&&palette.length>=4)
          plans.unshift({w:widths[0],index:-14,table:true,balanced:true});
        for(const count of counts){
