@@ -1105,7 +1105,7 @@ function paintStreetNames(out,pad=0){
   };
   // A few new pieces per frame; until all of a step's pieces are ready the
   // step before stays on screen.
-  let budget=3,pending=false;
+  let budget=1,pending=false;
   const ready=tier=>{
     let all=true;
     for(const [i,j] of tilesOf(tier)){
