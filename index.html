@@ -6811,21 +6811,24 @@ const terminalLabs=new Map();
           junction??(change[0]>=change[1]?0:1):null;
         return {id:it.id,routes:it.routes,w,color:perRoute?colors[it.id]:ribbonColor(it.id),o:oo,edge:i,anchor,junction,axisLocked};
       });
-      // At Altynsarina/Shalyapina both ribbons occupy the same approach.
-      // Keep the junction end fixed; the orange ribbon carries the same
-      // lateral displacement and transition as the pink ribbon beside it.
-      if(!perRoute&&lanes.length===2&&
-         Math.hypot(e.pts.at(-1)[0]-70447.67,e.pts.at(-1)[1]-42002.73)<3&&
-         e.pts[0][1]<41100){
+      // Lift the entire orange lane on Satpaeva, on both sides of the
+      // pink branch. Keep the pink lane and its true width change.
+      const close=(q,x,y)=>Math.hypot(q[0]-x,q[1]-y)<3;
+      const [first,last]=[e.pts[0],e.pts.at(-1)];
+      const satpaeva=close(first,71040,40682.7)&&
+          (close(last,70447.67,42002.73)||close(last,71215.70,40665.53))||
+          close(first,71546.20,40633.23)&&close(last,71215.70,40665.53);
+      if(!perRoute&&satpaeva&&lanes.length===2){
         const orange=lanes.find(l=>l.id==='f1'&&l.routes.includes('4'));
         const pink=lanes.find(l=>l.id==='f3'&&l.routes.includes('119'));
         if(orange&&pink){
-          const separation=orange.o[1]-pink.o[1];
-          if(Math.abs(separation)>(orange.w+pink.w)/2){
-            orange.o[0]=pink.o[0]+separation;
-            orange.anchor=pink.anchor;
-            orange.junction=pink.junction;
-          }
+          const side=Math.sign(orange.o[0]-pink.o[0]);
+          // Twice the shared casing plus the minimum lane clearance.
+          const gap=(2*.52+.27)*unit;
+          const sep=side*((orange.w+pink.w)/2+gap);
+          orange.o=pink.o.map(o=>o+sep);
+          orange.anchor=pink.anchor;
+          orange.junction=pink.junction;
         }
       }
       const ext=[0,1].map(end=>Math.max(...lanes.map(l=>Math.abs(l.o[end])+l.w/2)));
