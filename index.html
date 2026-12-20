@@ -5080,7 +5080,20 @@ const terminalLabs=new Map();
       const priority=[];
       for(let i=0;i<routes.length;i++)for(const c of palette)if(groups.get(c)[i])priority.push(groups.get(c)[i]);
       const single=routes.length===1,sidePad=single?2.65*ink:groupPad;
-      const cell=(label,c)=>({label,c,w:context.measureText(label).width+(single?0:3.6*ink)});
+      // Size single-number badges around the visible glyphs and their orientation mark.
+      let singleBounds;
+      if(single){
+        const label=routes[0],metrics=context.measureText(label);
+        const marked=/^[0689]+$/.test(label)&&/[69]/.test(label);
+        const bottom=Math.max(metrics.actualBoundingBoxDescent,marked?font*.47+.85*ink:0);
+        singleBounds={
+          width:metrics.actualBoundingBoxLeft+metrics.actualBoundingBoxRight,
+          height:metrics.actualBoundingBoxAscent+bottom,
+          dx:(metrics.actualBoundingBoxLeft-metrics.actualBoundingBoxRight)/2,
+          dy:(metrics.actualBoundingBoxAscent-bottom)/2
+        };
+      }
+      const cell=(label,c)=>({label,c,w:single?singleBounds.width:context.measureText(label).width+3.6*ink});
       const g=t.edge!==undefined?G.get(t.edge):null,stub=t.kind==='stub';
       let ref=t.reference;
       if(g){
@@ -5188,7 +5201,7 @@ const terminalLabs=new Map();
               start=end;
             }
           }
-          const rw=2*sidePad+Math.max(...rows.map(widthOf)),rh=single?rowH:rowH*rows.length+2*(sidePad-inset);
+          const rw=2*sidePad+Math.max(...rows.map(widthOf)),rh=single?singleBounds.height+2*sidePad:rowH*rows.length+2*(sidePad-inset);
           {
             // Fit the shield to the type, never the type to the shield.
             const w=rw,h=rh;
@@ -5236,7 +5249,7 @@ const terminalLabs=new Map();
         const tokens=routes.length===1?[cell(routes[0],color(routes[0]))]:
           [cell(priority[0],color(priority[0])),cell('+'+(routes.length-1))];
         const compact=(routes.length===1?[tokens]:[tokens,[cell('+'+routes.length)]]).map(row=>{
-          const rw=2*sidePad+widthOf(row),rh=single?rowH:rowH+2*(sidePad-inset);
+          const rw=2*sidePad+widthOf(row),rh=single?singleBounds.height+2*sidePad:rowH+2*(sidePad-inset);
           return {rows:[row],w:rw,h:rh,rw,rh,table:null};
         });
         const choices=[...(wantsFull?fullShapes.values():[]),...(!compactBest?compact:[])];
@@ -5333,10 +5346,11 @@ const terminalLabs=new Map();
        fillTerminalGroups(context,frames,chipRadius,c=>tint(c,[250,251,253],.145));
        for(const {token,tx,cy,c} of glyphs){
          context.fillStyle=c?'#22293a':'#657185';
-         context.fillText(token.label,tx,cy+.05*ink);
+         const textX=tx+(singleBounds?.dx??0),textY=cy+(singleBounds?.dy??.05*ink);
+         context.fillText(token.label,textX,textY);
          if(orient&&/[69]/.test(token.label)&&token.label[0]!=='+'){
            const mark=Math.min(token.w*.50,Math.max(3.4*ink,context.measureText(token.label).width*.57));
-           context.beginPath();context.roundRect(tx-mark/2,cy+font*.47,mark,.85*ink,.40*ink);context.fill();
+           context.beginPath();context.roundRect(textX-mark/2,textY+font*.47,mark,.85*ink,.40*ink);context.fill();
          }
        }
        context.restore();
