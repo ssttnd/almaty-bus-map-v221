@@ -5033,7 +5033,7 @@ const terminalLabs=new Map();
     const ink=markInk();
     const opacity=terminalFade();
     if(!opacity)return [];
-    const typeBoost=smooth((scale-.48)/.55),font=(10+.9*typeBoost)*ink,rowH=(14+typeBoost)*ink,groupPad=4*ink,gap=1.6*ink;
+    const typeBoost=smooth((scale-.48)/.55),font=(10+.9*typeBoost)*ink,rowH=(14+typeBoost)*ink,groupPad=4*ink;
     const inset=ink,frameRadius=8*ink,chipRadius=frameRadius-groupPad;
     const position=Object.values(data.palette);
     const individualColors=selected.size>0||el('lanes').checked;
@@ -5064,7 +5064,6 @@ const terminalLabs=new Map();
       }
       return true;
     };
-    const widthOf=row=>row.reduce((n,c,i)=>n+c.w+(i?gap:0),0);
     context.save();if(measureOnly)context.globalAlpha=0;context.font='700 '+font+'px system-ui';
     context.textAlign='center';context.textBaseline='middle';
     for(const t of list.sort((a,b)=>b.routes.length-a.routes.length||a.x-b.x||a.y-b.y)){
@@ -5080,6 +5079,8 @@ const terminalLabs=new Map();
       const priority=[];
       for(let i=0;i<routes.length;i++)for(const c of palette)if(groups.get(c)[i])priority.push(groups.get(c)[i]);
       const mono=groups.size===1,sidePad=mono?2.65*ink:groupPad;
+      const gap=(mono?4.5:1.6)*ink;
+      const widthOf=row=>row.reduce((n,c,i)=>n+c.w+(i?gap:0),0);
       const monoOrientation=mono&&routes.every(label=>/^[0689]+$/.test(label));
       const cell=(label,c)=>{
         const metrics=context.measureText(label);
