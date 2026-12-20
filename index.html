@@ -7534,7 +7534,8 @@ const terminalLabs=new Map();
         const beside=share>.15&&slants.get(p);
         if(gap<.3){path.lineTo(...b);}
         else if(meet){
-          const {X,before,after}=meet, e=before.at(-1),f=after[0];
+          const {before,after}=meet, e=before.at(-1),f=after[0];
+          let {X}=meet;
           const turn=Math.atan2((X[0]-e[0])*(f[1]-X[1])-(X[1]-e[1])*(f[0]-X[0]),(X[0]-e[0])*(f[0]-X[0])+(X[1]-e[1])*(f[1]-X[1]));
           const reach=p.junction==='X'?0:p.junction==='T'?.65*p.w:
             Math.min((inner+outside(p))*Math.tan(Math.min(1.2,Math.abs(turn)/2)),
@@ -7545,6 +7546,18 @@ const terminalLabs=new Map();
           const from=before.filter((q,i)=>!i||clear(q)),to=after.filter((q,i)=>i===after.length-1||clear(q));
           for(const q of from.slice(1))path.lineTo(...q);
           const last=from.at(-1),next=to[0];
+          // Where the through line bends inside the curve, its bend is no part
+          // of the branch: the branch keeps straight on until it turns, not
+          // aslant from the front of the junction.
+          if(p.fork==='T'&&!p.bent&&(from.length<before.length||to.length<after.length)){
+            const g=before[from.length]||X,h=after[after.length-to.length-1]||X;
+            const u=[g[0]-last[0],g[1]-last[1]],v=[h[0]-next[0],h[1]-next[1]],den=u[0]*v[1]-u[1]*v[0];
+            const lu=Math.hypot(...u),lv=Math.hypot(...v);
+            if(lu>.5&&lv>.5&&Math.abs(den)>.2*lu*lv){
+              const x=next[0]-last[0],y=next[1]-last[1],t=(x*v[1]-y*v[0])/den,q=(x*u[1]-y*u[0])/den;
+              if(t*lu>1&&q*lv>1){stats.straightForks=(stats.straightForks||0)+1;window.LG_ALL&&(p.straight=Math.hypot(last[0]+u[0]*t-X[0],last[1]+u[1]*t-X[1]));X=[last[0]+u[0]*t,last[1]+u[1]*t];}
+            }
+          }
           const la=Math.hypot(X[0]-last[0],X[1]-last[1]),lb=Math.hypot(next[0]-X[0],next[1]-X[1]);
           const c=la&&lb?((X[0]-last[0])*(next[0]-X[0])+(X[1]-last[1])*(next[1]-X[1]))/la/lb:1;
           const r=Math.min(reach,la,lb)/Math.max(.01,Math.tan(Math.acos(Math.max(-1,Math.min(1,c)))/2));
