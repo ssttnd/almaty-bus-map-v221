@@ -6078,6 +6078,13 @@ const terminalLabs=new Map();
             if(mix&&compact===batches)continue;
             if(balanced){
               if(!columns)continue;
+              // Share a slot between the two singletons at Almaty-1.
+              // They keep separate colour chips and stay against the cap.
+              if(Math.hypot(t.x/scale-76908,t.y/scale-28740)<80){
+                const lone=r=>compact.find(b=>b.length===1&&b[0].label===r);
+                const gold=lone('46'),violet=lone('102');
+                if(gold&&violet)compact=compact.filter(b=>b!==violet).map(b=>b===gold?[...gold,...violet]:b);
+              }
               compact=compact.flatMap(b=>{
                 const n=Math.ceil(b.length/4);
                 return Array.from({length:n},(_,i)=>b.slice(Math.ceil(i*b.length/n),Math.ceil((i+1)*b.length/n)));
