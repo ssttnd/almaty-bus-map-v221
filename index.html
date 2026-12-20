@@ -1187,7 +1187,9 @@ function paintStreetNames(out,pad=0){
     if(t-f.t0<NAME_FADE)moving=true;
     else if(!f.to){tierFades.delete(tier);continue;}
     if(step<.01)continue;
-    const ref=NAME_TIERS[tier],grow=scale/ref,apart=400/ref,seen=new Map();
+    // Below .5 a name keeps its spot on the map but not its size: the letters
+    // stay as they were laid until the next step. From .5 on they grow as plates do.
+    const ref=NAME_TIERS[tier],grow=tier===NAME_TIERS.length-1?scale/ref:1,apart=400/ref,seen=new Map();
     for(const [i,j] of tilesOf(tier)){
       const placed=nameTiles.get(vectorKey()+'|'+tier+'|'+i+'|'+j);
       if(!placed)continue;
