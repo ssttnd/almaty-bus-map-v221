@@ -6013,6 +6013,17 @@ const terminalLabs=new Map();
          plans.unshift({w:widths[0],index:-7,table:true,pairedRows:[singles]});
        if(routes.length>=16&&palette.length>=4)
          plans.unshift({w:widths[0],index:-14,table:true,balanced:true});
+       // Let the title pay for a single row even across four or more colours.
+       // A narrower layout remains available if the row would hit a street.
+       if(palette.length>3){
+         const title=terminalTitleOptions(t,routes)[0];
+         if(title){
+           context.save();context.font='750 '+font*.92+'px system-ui';
+           const budget=context.measureText(title).width+2*groupPad;
+           context.restore();
+           plans.unshift({w:budget,index:-12,table:true,oneRow:true});
+         }
+       }
        for(const count of counts){
         const visible=new Set(priority.slice(0,count));
         const cells=palette.flatMap(c=>groups.get(c).filter(r=>visible.has(r)).map(r=>cell(r,c)));
