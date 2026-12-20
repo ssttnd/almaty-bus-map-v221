@@ -7004,8 +7004,18 @@ const terminalLabs=new Map();
         const dist=-cross(q,host)/den;
         if(dist<unit*1.5||dist>room-unit*2)continue;
         const corner=[q[0]+dx/len*dist,q[1]+dy/len*dist];
-        if(along(goal,corner)<unit*2)continue;
-        left.line=[...left.line.slice(0,k+1),corner,goal];
+        const tail=along(goal,corner);
+        if(tail<unit*3)continue;
+        // The approach meets the crossing with one continuous turn.
+        // Both tangents meet at corner, which is the control point,
+        // not a vertex on the drawn lane.
+        const exit=goal.map((v,j)=>v-axis[j]*Math.min(tail/3,unit*2));
+        const arc=[];
+        for(let j=1;j<=24;j++){
+          const t=j/24,v=1-t;
+          arc.push(q.map((x,k)=>v*v*x+2*v*t*corner[k]+t*t*exit[k]));
+        }
+        left.line=[...left.line.slice(0,k+1),...arc,goal];
         left.dir[1]=axis;left.shalyapinTangent=true;
         break;
       }
