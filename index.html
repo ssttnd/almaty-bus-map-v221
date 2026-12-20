@@ -1121,11 +1121,10 @@ function layStreetNames(W,H,drawLines,details,tier,placed,M){
 const NAME_TIERS=[.5/36,.5/6,.5],PLATE_NAME_PX=6.04,NAME_FADE=280,namesAt=new Map(),tierFades=new Map();
 let shownTier=null;
 function nameTier(){let t=0;for(let i=0;i<NAME_TIERS.length;i++)if(scale>=NAME_TIERS[i]*.999)t=i;return t;}
+// Every step starts as the top one does at .5: letters the size of the names
+// on the plates there, laid out for that start, then growing with the map.
 function tierFont(level,tier){
-  const [font]=STREET_NAMES[level];
-  if(tier===NAME_TIERS.length-1)return font.slice(0,4)+(PLATE_NAME_PX*NAME_TIERS[tier]/MAP_LOCK).toFixed(2)+'px';
-  // The size at the start of a step; it grows with the map up to the next.
-  return font.slice(0,4)+[2.4,2.3,2.2][level]+'px';
+  return STREET_NAMES[level][0].slice(0,4)+(PLATE_NAME_PX*NAME_TIERS[NAME_TIERS.length-1]/MAP_LOCK).toFixed(2)+'px';
 }
 const fadeAt=(f,t)=>f.from+(f.to-f.from)*Math.min(1,(t-f.t0)/NAME_FADE);
 // Names are laid once per piece of the map and per step of the scale, in map
@@ -1200,7 +1199,7 @@ function paintStreetNames(out,pad=0){
         const font=tierFont(q.level,tier),px=parseFloat(font.slice(4))*grow,lift=3+px*.5+1;
         const x=(at.x-cx)*scale+W/2+at.nx*lift,y=(at.y-cy)*scale+H/2+at.ny*lift;
         if(x< -150||y< -150||x>W+150||y>H+150)continue;
-        const alpha=streetNameOpacity(q.level)*step*Math.min(1,Math.max(0,(px-4.5)/1.5));
+        const alpha=streetNameOpacity(q.level)*step;
         if(alpha<.01)continue;
         out.save();out.translate(x,y);out.rotate(at.a);out.globalAlpha=alpha;
         out.font=font.slice(0,4)+px.toFixed(2)+'px system-ui';
