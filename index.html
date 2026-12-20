@@ -2666,7 +2666,6 @@ const sayalyWestCap=(t,z)=>!t.branches.length&&t.bars.length&&sayalyWestRoutes(t
   Math.hypot(t.x/z-sayalyWest[0],t.y/z-sayalyWest[1])<32;
 const terminusRoots=(t,scale)=>(t.branches.length?t.branches.map(b=>b.line[0]):[[t.x,t.y]]).map(p=>p.map(v=>v/scale));
 function diamondTermini(termini,scale){
-  const capped=t=>adaptiveStations().some(s=>s.station?.capAligned&&Math.hypot(s[0]-t.x/scale,s[1]-t.y/scale)<40);
   // Several services end here and nobody runs on: that is a plain bar.
   const everyoneEnds=t=>t.routes.length>1&&!t.branches.length&&adaptiveStations().some(s=>s.station&&
     Math.hypot(s[0]-t.x/scale,s[1]-t.y/scale)<110&&s[3].some(r=>t.routes.includes(r))&&s[3].every(r=>t.routes.includes(r)));
@@ -2695,11 +2694,9 @@ function diamondTermini(termini,scale){
     const u=(b-d)/length,v=(c-a)/length,own=lanes.filter(l=>l.routes.some(r=>t.routes.includes(r))).map(l=>l.line.flat());
     for(const l of window.LG_LINKPATHS||[])if(l.ops&&(l.common||l.routes)?.some(r=>t.routes.includes(r)))own.push((l.line??=window.LG_POINTS(l.ops)).flat());
     if([-1,1].every(side=>own.some(l=>nearestOn(l,t.x+side*u*28*scale,t.y+side*v*28*scale)[2]<6*scale+1)))return true;
-    // Where several services end together they keep their bar; the stop of
-    // those that run on stands beside it, unless it is meant to close them.
     // A short cap also belongs in a shared stop if its own boarding
     // platform and its own rendered ribbon prove the match below.
-    if(el('showStops').checked&&!selected.size&&(t.kind==='cap'||t.kind==='bar')&&(t.routes.length===1||t.routes.length<=4&&capped(t))){
+    if(el('showStops').checked&&!selected.size&&(t.kind==='cap'||t.kind==='bar')&&t.routes.length<=4){
       inline.add(t);return true;
     }
     return false;
@@ -2727,7 +2724,10 @@ function diamondTermini(termini,scale){
     const boardingEnd=(q,r)=>q.item.station.stops.some(([x,y])=>
       Object.values(data.directions[r]||{}).some(list=>[list[0],list.at(-1)].some(s=>
         s&&(data.routes[r]||[]).includes(s[1])&&Math.hypot(x-s[2],y-s[3])<58)));
-    const inlineStop=q=>q.far<88&&new Set(capsule(q.item).capsule.colors).size>1&&
+    // Squares only where the lines reach the stop; where they end short of it
+    // they keep their bar.
+    const reached=q=>{const s=capsule(q.item),c=s.capsule;return Math.abs((t.x/scale-s[0])*c.ny-(t.y/scale-s[1])*c.nx)<10;};
+    const inlineStop=q=>q.far<88&&(t.routes.length===1||reached(q))&&new Set(capsule(q.item).capsule.colors).size>1&&
       q.item[3].some(r=>!t.routes.includes(r)&&through.get(q).has(r))&&
       t.routes.every(r=>q.item.station.served.has(r)&&through.get(q).has(r)&&boardingEnd(q,r));
     if(inline.has(t)&&!near.some(inlineStop))continue;
