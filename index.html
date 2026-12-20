@@ -812,7 +812,8 @@ main{--rail-x:max(14px,calc(env(safe-area-inset-left) + 8px));--rail-y:max(14px,
 @media(pointer:coarse){#mapPanel #routeList .chip,#mapPanel #details button.chip{min-height:44px;min-width:44px}#mapPanel #details .route-rows li{align-items:center}#mapPanel #details .route-rows span{padding-top:0}}
 #hint .stop-chips,#results .stop-chips{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:5px;font-size:12px;font-weight:550}
 #hint .stop-chips span{flex:1;min-width:90px}
-#hint .stop-one-way-note{margin-top:8px;padding-top:7px;border-top:1px solid #4f615833;color:#4a524d;font-size:12px;font-weight:550}
+#hint .stop-passing{margin-top:8px;padding-top:7px;border-top:1px solid #4f615833;color:#6d7571;font-size:12px;font-weight:550}
+#hint .stop-passing .chip{background:color-mix(in srgb,var(--color) 16%,#dfe2e0);color:#59615d}
 #hint .stop-one-way{display:flex;align-items:flex-start;gap:7px}
 #hint .stop-one-way+.stop-one-way{margin-top:7px;padding-top:2px;border-top:1px solid #4f615833}
 #hint .stop-one-way svg{flex:none;width:21px;height:21px;margin-top:5px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
@@ -1268,6 +1269,12 @@ function button(value,action) {
 function inkOn(color){
   const [r,g,b]=[1,3,5].map(i=>parseInt(color.slice(i,i+2),16));
   return (r*299+g*587+b*114)/1000>165?'#1f2a27':'#fff';
+}
+// Colours stand in the order of the rainbow, from pink round to violet.
+function shadeRank(color){
+  const [r,g,b]=[1,3,5].map(i=>parseInt(color?.slice(i,i+2)||'0',16)),top=Math.max(r,g,b),d=top-Math.min(r,g,b)||1;
+  const hue=60*(top===r?(g-b)/d:top===g?2+(b-r)/d:4+(r-g)/d);
+  return (hue+400)%360;
 }
 // The one look of a route number: its line's colour, see .chip.
 function paintChip(node,route){
@@ -3121,7 +3128,7 @@ function fitMapHint(hint,x,y){
 }
 const routeChip=route=>paintChip(text('strong',route),route);
 function routeChips(routes){
-  const order=Object.values(data.palette),rank=r=>{const i=order.indexOf(lineInk(r));return i<0?order.length:i;};
+  const rank=r=>shadeRank(lineInk(r));
   const row=document.createElement('div');row.className='stop-chips';
   row.append(...routes.slice().sort((a,b)=>rank(a)-rank(b)||byNumber(a,b)).map(routeChip));
   return row;
@@ -3136,33 +3143,34 @@ function directionArrow(station,way){
   svg.append(path);return svg;
 }
 function appendStopService(hint,stop){
-  const ways=new Map(),exceptions=new Map();
+  const {station}=stop,ways=new Map(),passing=new Map();
+  if(stop[3].length)hint.append(routeChips(stop[3]));
   for(const dot of stop.capsule?.hollow||[])for(const r of dot.routes){
-    if(exceptions.has(r)||!oneSided(stop.station,[r]))continue;
-    const id=stop.station.served.get(r)[0],way=stop.station.heading.get(id);
-    const seq=data.directions[r]?.[data.adaptiveStops.directions[id][1]];
+    if(passing.has(r)||!oneSided(station,[r]))continue;
+    const way=-station.heading.get(station.served.get(r)[0]);
+    const by=station.passages.find(i=>!station.service.has(i)&&data.adaptiveStops.directions[i][0]===r);
+    const seq=data.directions[r]?.[data.adaptiveStops.directions[by]?.[1]];
     if(!way||!seq?.length)continue;
-    exceptions.set(r,seq.at(-1)[1]);
+    passing.set(r,seq.at(-1)[1]);
     if(!ways.has(way))ways.set(way,[]);
     ways.get(way).push(r);
   }
-  const regular=stop[3].filter(r=>!exceptions.has(r));
-  if(regular.length)hint.append(routeChips(regular));
-  if(!exceptions.size)return;
-  const note=text('div','Останавливаются по направлению – обратно едут мимо');
-  note.className='stop-one-way-note';hint.append(note);
+  if(!passing.size)return;
+  const box=document.createElement('div');box.className='stop-passing';
+  box.append(text('div',passing.size>1?'Не останавливаются':'Не останавливается'));
   for(const [way,routes] of ways){
     const line=document.createElement('div'),list=document.createElement('div');
     line.className='stop-one-way';list.className='stop-one-way-routes';
     const all=routeChips(routes);
-    if(exceptions.size>3)list.append(all);
+    if(passing.size>3)list.append(all);
     // Few enough to name where each of them goes.
     else for(const chip of [...all.children]){
       const row=document.createElement('div');row.className='stop-chips';
-      row.append(chip,text('span',exceptions.get(chip.textContent)));list.append(row);
+      row.append(chip,text('span',passing.get(chip.textContent)));list.append(row);
     }
-    line.append(directionArrow(stop.station,way),list);hint.append(line);
+    line.append(directionArrow(station,way),list);box.append(line);
   }
+  hint.append(box);
 }
 function stopRouteAction(stop){
   const action=button('Показать маршруты остановки',()=>showStopRoutesHere(stop));
@@ -5994,26 +6002,6 @@ const terminalLabs=new Map();
     const adjacent=x===y&&x!==null||x==='blue'&&y==='cool'||x==='cool'&&y==='blue'||blueVioletNeighbors(a,b);
     return adjacent&&terminalShadeDistance(a,b)<=MAX_TERMINAL_SHADE_DISTANCE;
   }
-  function pairTerminalBands(batches,room,short){
-    const pairs=[];
-    for(let i=0;i+1<batches.length;i++)for(let j=i+1;j<batches.length;j++){
-      const a=batches[i],b=batches[j];
-      if(!a.length||!b.length||Math.min(a.length,b.length)>short||a.length+b.length>room)continue;
-      // Two small blue/violet chips may share a row even when a separate
-      // long colour band sits between their anchors on the real cap.
-      if(j!==i+1&&!(a.length===1&&b.length===1&&blueVioletNeighbors(a[0].c,b[0].c)))continue;
-      const d=terminalShadeDistance(a[0].c,b[0].c);
-      if(compatibleTerminalBands(a[0].c,b[0].c))pairs.push({i,j,d});
-    }
-    pairs.sort((a,b)=>a.d-b.d||(a.j-a.i)-(b.j-b.i)||a.i-b.i||a.j-b.j);
-    const joins=new Map(),taken=new Set();
-    for(const {i,j} of pairs){
-      if(taken.has(i)||taken.has(j))continue;
-      taken.add(i);taken.add(j);joins.set(i,j);
-    }
-    if(!joins.size)return batches;
-    return batches.flatMap((a,i)=>joins.has(i)?[[...a,...batches[joins.get(i)]]]:taken.has(i)?[]:[a]);
-  }
   function placeTerminalChunk(rows,chunk,columns){
     const row=rows.at(-1),color=chunk[0].c;
     if(row&&row.length+chunk.length<=columns&&row.every(cell=>compatibleTerminalBands(cell.c,color)))
@@ -6070,7 +6058,6 @@ const terminalLabs=new Map();
     if(!opacity)return [];
     const typeBoost=smooth((scale-.48)/.55),font=(10+.9*typeBoost)*ink,rowH=(14+typeBoost)*ink,groupPad=4*ink;
     const chipPad=2.25*ink,chipRadius=3*ink,frameRadius=chipRadius+groupPad;
-    const position=Object.values(data.palette);
     const individualColors=selected.size>0||el('lanes').checked;
     const color=r=>individualColors?(colors[r]||'#54716b'):ribbonColor(familyByRoute.get(r));
     const rect=(x,y,w,h)=>[x-w/2,y-h/2,x+w/2,y+h/2];
@@ -6119,13 +6106,13 @@ const terminalLabs=new Map();
       if(!routes.length)continue;
       const groups=new Map();
       for(const r of routes){const c=color(r);if(!groups.has(c))groups.set(c,[]);groups.get(c).push(r);}
-      let palette=[...groups.keys()].sort((a,b)=>position.indexOf(a)-position.indexOf(b));
+      const palette=[...groups.keys()].sort((a,b)=>shadeRank(a)-shadeRank(b));
       const key=[t.edge,t.kind,!!t.diamond,t.name,routes.join(','),window.LG_LEVEL,el('gapMode').value,el('lanes').checked,el('newTermini').checked].join('|');
       const pin=terminalAngles.get(key);
       const priority=[];
       for(let i=0;i<routes.length;i++)for(const c of palette)if(groups.get(c)[i])priority.push(groups.get(c)[i]);
       const mono=groups.size===1,sidePad=mono?2.65*ink:groupPad;
-      const gap=(mono?4.5:1.6)*ink;
+      const gap=(mono?4.5:2)*ink;
       const gapAt=(a,b)=>!mono&&(a.c||a.band)&&(a.c||a.band)===(b.c||b.band)?.35*ink:gap;
       const widthOf=row=>row.reduce((n,c,i)=>n+c.w+(i?gapAt(row[i-1],c):0),0);
       const monoOrientation=mono&&routes.every(label=>/^[0689]+$/.test(label));
@@ -6171,21 +6158,6 @@ const terminalLabs=new Map();
       angles.splice(0,angles.length,Number.isFinite(t.stopAngle)?upright(t.stopAngle):t.alignWithBar?upright(long):(pin??angles[0]));
       const barU=[Math.cos(long),Math.sin(long)],barV=[-barU[1],barU[0]];
       const preferColumns=Math.abs(barU[0])>=Math.abs(barU[1]);
-      const invert=barU[preferColumns?0:1]<0?-1:1;
-      const projected=new Map(),center=[t.x,t.y];
-      const localLanes=[...(t.traces||[]),...(g?.lanes||[])];
-      for(const color of palette){
-        const rs=groups.get(color);
-        const candidates=localLanes.filter(l=>l.line?.length>1&&l.routes?.some(r=>rs.includes(r)));
-        let closest=Infinity,order=0;
-        for(const l of candidates){
-          const [x,y,d]=nearestOn(l.line.flat(),...center);
-          if(d<closest){closest=d;order=invert*((x-t.x)*barU[0]+(y-t.y)*barU[1]);}
-        }
-        if(closest<Infinity)projected.set(color,order);
-      }
-      palette=palette.slice().sort((a,b)=>
-        (projected.get(a)??Infinity)-(projected.get(b)??Infinity)||position.indexOf(a)-position.indexOf(b));
       const hint=ref?[t.x-ref[0],t.y-ref[1]]:barV;
       const len=Math.hypot(...hint)||1;
       const sides=[barV,barV.map(a=>-a),barU,barU.map(a=>-a)]
@@ -6226,67 +6198,35 @@ const terminalLabs=new Map();
        const counts=routes.length===1?[1]:Array.from({length:maxVisible+1},(_,i)=>maxVisible-i);
        const wantTable=palette.length>1;
        const plans=widths.map((w,i)=>({w,index:i,table:false}));
-       if(t.opposite&&routes.length===13)
-         plans.unshift({w:widths[0],index:-20,table:true,reviewedRows:[
-           ['110','236','245','247','256'],['122','134','206','238'],['65','66','105','218']]});
-       if(routes.length===6&&['49','61','136','142','226','250'].every(r=>routes.includes(r))&&
-          Math.hypot(t.x/scale-67756,t.y/scale-42546)<120)
-         plans.unshift({w:widths[0],index:-8,table:true,reviewedRows:[['49','61','136'],['142','226','250']]});
-       const parkRows=terminusNameWords(t.name||'')==='пкио'&&routes.length===7&&
-         ['118','Т1','Т12','Т25'].every(r=>routes.includes(r))&&
-         ['118','Т1','Т12','Т25'].every(r=>color(r)===color('118'));
-       if(wantTable)plans.unshift(...widths.flatMap((w,i)=>[{w,index:i,table:true},{w,index:i,table:true,mix:true},{w,index:i,table:true,halve:true},{w,index:i,table:true,mix:true,halve:true}]));
-       const preserveArman=['34','64','101','77','135'].every(r=>routes.includes(r))&&
-         Math.hypot(t.x/scale-72678,t.y/scale-44886)<160;
-       if(wantTable&&routes.length>=5&&!zetkinPair&&!preserveArman)
-         plans.unshift(...widths.flatMap((w,i)=>[{w,index:i,table:true,rowwise:true},{w,index:i,table:true,mix:true,rowwise:true}]));
-       // Up to three colours read as one row, with the original chips.
-       // Keep stacked alternatives for places where the full row will not fit.
-       // A compact blue/violet pair can share a line without moving
-       // its physical lane or losing either colour's individual fill.
-       const smallBlueViolet=[];
-       for(let i=0;i<palette.length;i++)for(let j=i+2;j<palette.length;j++)
-         if(groups.get(palette[i]).length===1&&groups.get(palette[j]).length===1&&
-           blueVioletNeighbors(palette[i],palette[j])&&compatibleTerminalBands(palette[i],palette[j]))
-           smallBlueViolet.push([palette[i],palette[j]]);
-       if(smallBlueViolet.length){
-         const pair=smallBlueViolet.sort((a,b)=>terminalShadeDistance(...a)-terminalShadeDistance(...b))[0];
-         plans.unshift({w:widths[0],index:-3,table:true,pairedRows:[pair]});
-       }
-       if(routes.length>1&&palette.length<=3&&!zetkinPair)
-         plans.unshift({w:172*ink,index:-5,table:wantTable,oneRow:true});
-       // The free pocket by the park supports a wider badge: separate
-       // caption, then the four same-colour routes in one uninterrupted band.
-       // Ordinary compact plans still win if the wider one hits a line.
-       if(parkRows){
-         const warm=['13','249'].map(color);
-         if(new Set(warm).size===2&&compatibleTerminalBands(...warm))
-           plans.unshift({w:widths[0],index:-8,table:true,pairedRows:[warm]});
-         plans.unshift({w:widths[0],index:-6,table:true,flatBand:true});
-       }
-       if(routes.length===11&&['231','10','89','98','203'].every(r=>routes.includes(r))&&
-          Math.hypot(t.x/scale-76500,t.y/scale-36500)<220){
-         const pairs=[['231','10'],['203','98']].map(pair=>pair.map(color));
-         if(new Set(pairs.flat()).size===4&&pairs.every(([a,b])=>compatibleTerminalBands(a,b)))
-           plans.unshift({w:widths[0],index:-8,table:true,pairedRows:pairs});
-       }
-       // Three individual chips fit beside each other under a wider title.
-       // Preserve the colour of each number and the order at the bar.
-       const singles=palette.filter(c=>groups.get(c).length===1);
-       if(singles.length===3&&palette.length===4&&routes.length>=6&&!preferColumns)
-         plans.unshift({w:widths[0],index:-7,table:true,pairedRows:[singles]});
-       if(routes.length>=16&&palette.length>=4)
-         plans.unshift({w:widths[0],index:-14,table:true,balanced:true});
-       // Let the title pay for a single row even across four or more colours.
-       // A narrower layout remains available if the row would hit a street.
-       if(palette.length>3){
+       // Every colour is one solid block, its numbers in a grid. The plate is
+       // kept low and about as wide as its title: at most three rows, four
+       // for a great hub. Small neighbours in the colour order share a column.
+       if(routes.length>1&&!zetkinPair){
          const title=terminalTitleOptions(t,routes)[0];
-         if(title){
-           context.save();context.font='750 '+font*.92+'px system-ui';
-           const budget=context.measureText(title).width+2*groupPad;
-           context.restore();
-           plans.unshift({w:budget,index:-12,table:true,oneRow:true});
+         context.save();context.font='750 '+font*.92+'px system-ui';
+         const titleW=title?context.measureText(title).width+2*groupPad:0;
+         context.restore();
+         const batches=palette.map(c=>groups.get(c).map(r=>cell(r,c))),blocks=[],seen=new Set();
+         for(let deep=1;deep<=Math.min(routes.length>=16?4:3,Math.ceil(routes.length/2));deep++)for(const share of [true,false]){
+           const columns=[];
+           for(const b of batches){
+             const n=Math.ceil(b.length/deep),last=columns.at(-1);
+             if(share&&last&&last.length+b.length<=deep&&last.at(-1).c!==b[0].c&&!last.full){last.push(...b);continue;}
+             // Full columns first, so that no row has a hole.
+             const long=b.length%n||n,least=Math.floor(b.length/n);
+             for(let i=0,at=0;i<n;i++){const size=least+(b.length%n&&i<long?1:0);columns.push(b.slice(at,at+=size));}
+             if(n>1)columns.at(-1).full=true;
+           }
+           const key=columns.map(b=>b.map(x=>x.label).join()).join('|');
+           if(seen.has(key))continue;
+           seen.add(key);
+           const tall=Math.max(...columns.map(b=>b.length)),spans=columns.map(b=>Math.max(...b.map(x=>x.w)));
+           const rows=Array.from({length:tall},(_,i)=>columns.map((b,j)=>b[i]?
+             {...b[i],w:spans[j]}:{label:'',w:spans[j],empty:true,band:b.at(-1).c}));
+           const w=2*sidePad+widthOf(rows[0]),h=badgeHeight(rows)+(title?font+groupPad:0);
+           blocks.push({blocks:rows,table:true,index:-30+Math.max(w,titleW)*h/font/font/10+Math.max(0,w/Math.max(titleW,13*font)-1.25)*12});
          }
+         plans.unshift(...blocks.sort((a,b)=>a.index-b.index));
        }
        for(const count of counts){
         const visible=new Set(priority.slice(0,count));
@@ -6297,90 +6237,16 @@ const terminalLabs=new Map();
          const c=Math.cos(angle),s=Math.sin(angle),capAligned=Math.abs(c*barU[0]+s*barU[1])>.7;
          // Rows/columns are in badge coordinates, not the screen axes.
          // A ninety-degree placement change must also transpose the bands.
-         for(const {index,w:rowBudget,table,mix,halve,flatBand,pairedRows,oneRow,rowwise,reviewedRows,balanced} of plans){
-          if(rowwise&&!capAligned)continue;
-          const columns=capAligned&&!zetkinPair&&!rowwise;
-          const walk=columns?[c,s]:[-s,c];
-          const order=(walk[0]*barU[0]+walk[1]*barU[1])*invert<0?palette.slice().reverse():palette;
-          if((table||oneRow)&&count!==routes.length||zetkinPair&&(!table||mix||halve))continue;
+         for(const {index,w:rowBudget,table,blocks} of plans){
+          if(table&&count!==routes.length||zetkinPair&&!table)continue;
           const capCols=Math.max(1,Math.floor((rowBudget-2*sidePad+gap)/(slot+gap)));
           const preferred=cells.length>=9?6:cells.length>=5?3:cells.length===4?2:cells.length;
           const cols=Math.max(1,Math.min(capCols,preferred));
           const rows=[];
-          if(reviewedRows){
-            for(const labels of reviewedRows)rows.push(labels.map(r=>cells.find(c=>c.label===r)));
-          }else if(oneRow){
-            const row=order.flatMap(c=>cells.filter(cell=>cell.c===c));
-            if(2*sidePad+widthOf(row)>rowBudget)continue;
-            rows.push(row);
-          }else if(pairedRows){
-            // Co-locate these two pairs but keep each original chip colour.
-            // Use the first member in the physical bar order as the row slot.
-            const seen=new Set();
-            for(const c of order){
-              if(seen.has(c))continue;
-              const pair=pairedRows.find(p=>p.includes(c));
-              const band=order.filter(k=>k===c||pair?.includes(k));
-              band.forEach(k=>seen.add(k));
-              const row=band.flatMap(k=>cells.filter(cell=>cell.c===k));
-              if(row.length)rows.push(row);
-            }
-          }else if(flatBand){
-            // Keep the track order, and the entire pink band in one row.
-            for(const c of order){
-              const band=cells.filter(cell=>cell.c===c);
-              if(band.length)rows.push(band);
-            }
+          if(blocks){
+            rows.push(...blocks);
           }else if(zetkinPair){
             rows.push(['13','74'].map(r=>cells.find(c=>c.label===r)));
-          }else if(rowwise){
-            for(const shade of order){
-              const band=cells.filter(cell=>cell.c===shade);
-              for(let j=0;j<band.length;j+=cols){
-                const chunk=band.slice(j,j+cols),prior=rows.at(-1),kind=terminalHueKind(shade);
-                if(prior&&prior.length+chunk.length<=cols&&prior.every(cell=>
-                  compatibleTerminalBands(cell.c,shade)||(kind==='warm'&&terminalHueKind(cell.c)==='warm')))
-                  prior.push(...chunk);
-                else rows.push(chunk);
-              }
-            }
-          }else if(table){
-            const batches=order.map(c=>cells.filter(a=>a.c===c));
-            const max=Math.max(...batches.map(a=>a.length));
-            const short=max>=4?Math.min(2,Math.floor(max/2)):1;
-            const room=columns?max:Math.min(6,capCols);
-            let compact=mix?pairTerminalBands(batches,room,short):batches;
-            if(mix&&compact===batches)continue;
-            if(balanced){
-              if(!columns)continue;
-              // Share a slot between the two singletons at Almaty-1.
-              // They keep separate colour chips and stay against the cap.
-              if(Math.hypot(t.x/scale-76908,t.y/scale-28740)<80){
-                const lone=r=>compact.find(b=>b.length===1&&b[0].label===r);
-                const gold=lone('46'),violet=lone('102');
-                if(gold&&violet)compact=compact.filter(b=>b!==violet).map(b=>b===gold?[...gold,...violet]:b);
-              }
-              compact=compact.flatMap(b=>{
-                const n=Math.ceil(b.length/4);
-                return Array.from({length:n},(_,i)=>b.slice(Math.ceil(i*b.length/n),Math.ceil((i+1)*b.length/n)));
-              });
-            }else if(columns&&halve){
-              // One band much longer than the rest stands in two columns.
-              const sizes=compact.map(b=>b.length).sort((a,b)=>b-a);
-              if(sizes[0]<6||sizes[0]<(sizes[1]||0)+3)continue;
-              compact=compact.flatMap(b=>{
-                const half=Math.ceil(b.length/2);
-                return b.length===sizes[0]&&new Set(b.map(t=>t.c)).size===1?[b.slice(0,half),b.slice(half)]:[b];
-              });
-            }else if(halve)continue;
-            if(columns){
-              const n=Math.max(...compact.map(b=>b.length));
-              const spans=compact.map(b=>Math.max(...b.map(token=>token.w)));
-              for(let i=0;i<n;i++)rows.push(compact.map((b,j)=>b[i]?
-                {...b[i],w:spans[j]}:{label:'',w:spans[j],empty:true,band:b[0].c}));
-            }else for(const batch of compact){
-              for(let i=0;i<batch.length;i+=room)rows.push(batch.slice(i,i+room));
-            }
           }else{
             for(let start=0;start<cells.length;){
               const c=cells[start].c;
@@ -6394,22 +6260,19 @@ const terminalLabs=new Map();
             }
           }
           const rw=2*sidePad+Math.max(...rows.map(widthOf)),rh=badgeHeight(rows);
-          // Four or more monochrome labels should not be forced into a
-          // tall-as-text strip when two balanced rows fit the same pocket.
-          if(oneRow&&mono&&routes.length>=4&&rw>4.5*rh)continue;
           {
             // Fit the shield to the type, never the type to the shield.
             const w=rw,h=rh;
             if(count===routes.length&&scale>=.3){
               const shapeKey=rows.map(row=>row.map(t=>t.label).join(',')).join('|');
-              if(!fullShapes.has(shapeKey))fullShapes.set(shapeKey,{rows,w,h,rw,rh,table:table?(columns&&!flatBand&&!pairedRows&&!oneRow&&!reviewedRows?'columns':'rows'):null});
+              if(!fullShapes.has(shapeKey))fullShapes.set(shapeKey,{rows,w,h,rw,rh,table:blocks?'columns':table?'rows':null});
             }
             for(const {u,facing} of sameSide){
               const parallel=Math.abs(u[0]*c+u[1]*s)>.7;
               const half=(parallel?w:h)/2,side=[-u[1],u[0]];
               const crosswise=Math.abs(c*barU[0]+s*barU[1])>.7;
               const branchPenalty=(t.kind==='branch'||t.kind==='loop')&&crosswise?5:0;
-              const tableTilt=table&&columns!==preferColumns?6:0;
+              const tableTilt=blocks&&capAligned!==preferColumns?6:0;
               const lean=Math.abs(angle),readability=lean*12+(lean>Math.PI/4+.025?23:0);
               const orientationCost=(stub&&!parallel?(wide?15:8):0)+readability+branchPenalty+tableTilt;
               const slips=t.opposite?[0,-6,6,-12,12,-18,18,-26,26]:
@@ -6417,21 +6280,13 @@ const terminalLabs=new Map();
               for(const clearance of gapSteps)for(const lateral of slips){
                 const inset=clearance*ink;
                 if(clearance>(t.opposite?26:12))continue;
-                const singleFile=wantTable&&routes.length>=8&&rows.length>=8&&rows.every(row=>row.filter(cell=>!cell.empty).length<=1);
-                // A wide, low badge is easier to scan than a thin stack.
-                // Keep collision checks and the original track-colour chips.
-                const portrait=wantTable&&routes.length>=5?Math.max(0,rh-.6*rw)*1.15/ink:0;
-                const blanks=columns&&table?rows.flat().filter(cell=>cell.empty).length:0;
-                // At a broad transverse cap, keep one column per physical lane.
-                const aligned=capAligned&&palette.length>=4&&routes.length>=8;
-                const sparseTable=aligned?(columns&&table&&!mix?0:180):preserveArman?0:blanks*11;
-                const cost=index*9+portrait+sparseTable+(rowwise?1:0)+(singleFile?100:0)+(wantTable&&!table?48:0)+(mix?5:0)-(halve?60:0)+orientationCost+(1-facing)*(stub?50:13)+inset*(stub&&routes.length>=4?3:.65)+Math.abs(lateral)*.85;
+                const cost=index*9+(wantTable&&!table?48:0)+orientationCost+(1-facing)*(stub?50:13)+inset*(stub&&routes.length>=4?3:.65)+Math.abs(lateral)*.85;
                 if(best&&cost>=best.cost)continue;
                 const d=half+inset,x=t.x+u[0]*d+side[0]*lateral,y=t.y+u[1]*d+side[1]*lateral;
                 const box=rect(x,y,w*Math.abs(c)+h*Math.abs(s)+3,w*Math.abs(s)+h*Math.abs(c)+3);
                 if(taken(box,{x,y,c,s,w,h}))continue;
                 if(near.some(q=>hits(box,q,{x,y,c,s,w,h})))continue;
-                best={x,y,box,angle,cost,w,h,rw,rh,rows,table:table?(columns&&!flatBand&&!pairedRows&&!oneRow&&!reviewedRows?'columns':'rows'):null,capGap:inset,axis:[...u],lateral};
+                best={x,y,box,angle,cost,w,h,rw,rh,rows,table:blocks?'columns':table?'rows':null,capGap:inset,axis:[...u],lateral};
               }
             }
           }
@@ -8442,7 +8297,7 @@ const terminalLabs=new Map();
             line.push([mix(0),mix(1)]);
           }
           line.push(to,end);
-          return {path,line,w:l.w,color:l.color,routes:l.routes,kind:'Конечная'};
+          return {path,line,w:l.w,color:l.color,routes:l.routes,kind:'Конечная',stem:true};
         });
       });
       paint(tracks,casing);
@@ -8611,7 +8466,7 @@ const terminalLabs=new Map();
         const path=trace(b.line);
         if(b.shape){const area=trace(b.shape);area.closePath();context.fillStyle=b.color;context.fill(area);}
         else{context.strokeStyle=b.color;context.lineWidth=b.w;context.stroke(path);}
-        linkPaths.push({path,w:b.w,routes:b.routes,color:b.color,kind:'Конечная',terminalName:t.name});
+        linkPaths.push({path,w:b.w,routes:b.routes,color:b.color,kind:'Конечная',stem:true,terminalName:t.name});
       }
       for(const t of list){
         if(t.caps){
@@ -8665,7 +8520,7 @@ const terminalLabs=new Map();
           path.bezierCurveTo(x-dx*len*.45,y-dy*len*.45,X-dx*len*.55,Y-dy*len*.55,X,Y);
           context.strokeStyle=l.color;context.lineWidth=w;context.stroke(path);
           const routes=l.routes.filter(stops);
-          linkPaths.push({path,w,routes,color:l.color,kind:'Конечная'});
+          linkPaths.push({path,w,routes,color:l.color,kind:'Конечная',stem:true});
           terminating.push({...l,w,routes,line:[[X,Y]]});
         }
       }
@@ -8735,7 +8590,8 @@ const terminalLabs=new Map();
           routes:p.routes.filter(r=>past.every(c=>c.rest.includes(r))).sort(byNumber)});
       }
     }
-    drawnRibbons=perRoute?[]:lanePaths.concat(termAlpha>=.20?linkPaths:linkPaths.filter(p=>p.kind!=='Конечная')).map(p=>({path:p.path,width:p.w,routes:p.routes,color:p.color,kind:p.kind,key:p.key,trace:p.trace,terminalName:p.terminalName}));
+    // The lines that lead into a stub are not picked one by one: its bar is.
+    drawnRibbons=perRoute?[]:lanePaths.concat(termAlpha>=.20?linkPaths:linkPaths.filter(p=>p.kind!=='Конечная')).filter(p=>!p.stem).map(p=>({path:p.path,width:p.w,routes:p.routes,color:p.color,kind:p.kind,key:p.key,trace:p.trace,terminalName:p.terminalName}));
     drawnPaths=perRoute?[...routePaths]:[];
     const badges=terminalBadges(context,terminalMarks,G,pad,badgeTracks);
     const covered=new Set(badges.map(b=>b.key));
