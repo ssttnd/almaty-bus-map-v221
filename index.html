@@ -875,7 +875,7 @@ const ROAD_STYLES=[
 // directly in map coordinates, independent of transport or network requests.
 let baseBuffer;
 function paintBufferedBase(out,pad){
-  if(scale>=.14||!el('showBasemap').checked)return paintLocalBase(out,pad);
+  if(scale>=.6||!el('showBasemap').checked)return paintLocalBase(out,pad);
   const w=width+2*pad,h=height+2*pad,veil=el('veil').value;
   const b=baseBuffer,f=b?scale/b.z:1;
   if(b&&b.veil===veil&&b.ratio===ratio&&f>=.7&&f<=1.18&&
@@ -927,6 +927,7 @@ function paintLocalBase(out,pad=0){
 // Street names: faint, level with their street and right beside it, never on
 // top of anything. They are not pinned to the map: every view picks the spots
 // that are free. Side streets lose their names first on the way out.
+/* Street layout begin */
 const STREET_NAMES=[[500,.028],[400,.045],[400,.3]];
 const streetFamily=tier=>NAME_TIERS[tier]>=.5?' system-ui':' Arial, "Liberation Sans", sans-serif';
 const STREET_INK='#747c7e',streetWidths=new Map();
@@ -1026,7 +1027,7 @@ function straightPiece(q){
 function layStreetNames(W,H,drawLines,details,tier,placed,M){
   // Where lines, marks and plates are drawn, with finer sampling for thin overview lines.
   const cell=NAME_TIERS[tier]<.08?1:2,gw=Math.ceil(W/cell),gh=Math.ceil(H/cell);
-  nameGrid??=document.createElement('canvas').getContext('2d',{willReadFrequently:true});
+  nameGrid??=(typeof document==='undefined'?new OffscreenCanvas(1,1):document.createElement('canvas')).getContext('2d',{willReadFrequently:true});
   nameGrid.canvas.width=gw;nameGrid.canvas.height=gh;
   nameGrid.setTransform(gw/W,0,0,gh/H,0,0);
   drawLines(nameGrid);
@@ -1180,6 +1181,80 @@ function nameTile(tier,i,j){
   if(placed)nameTiles.set(key,placed);
   return placed;
 }
+/* Street layout end */
+// The worker returns compact label anchors or transferable map layers.
+// At most one job runs at a time; schedule the next from the latest view.
+let streetWorker,streetBusy=false,streetMode=null,streetFailed=false;
+function streetWorkerLoop(){
+  let current;
+  self.onmessage=({data:job})=>processJob(job).catch(error=>self.postMessage({error:String(error)}));
+  async function processJob(job){
+    if(job.data){data=job.data;return;}
+    const {key,mode,tier,i,j,options}=job;
+    if(mode!==current){
+      const bytes=fetchVectorBytes(job.payload);
+      const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+      const [rows,details]=await new Response(stream).json();
+      rows.details=details;
+      vectorSets.clear();vectorSets.set(mode,rows);
+      current=mode;
+    }
+    activeMode=mode;settings=options;
+    if(job.view)return renderZoomBand(job);
+    const result=nameTile(tier,i,j);
+    nameTiles.clear();
+    const labels=[];
+    for(const [{level,name,key},spots] of result)labels.push([{level,name,key},spots]);
+    self.postMessage({key,labels});
+  };
+}
+function queueStreetTile(key,tier,i,j,view=null){
+  if(streetFailed||!window.OffscreenCanvas||!window.Worker)return false;
+  if(streetBusy)return true;
+  const mode=vectorKey();
+  if(!packedVectors[mode])return false;
+  const fail=()=>{
+    streetWorker?.terminate();streetFailed=true;streetBusy=false;render();
+  };
+  try{
+    if(!streetWorker){
+      const src=mapScript.textContent;
+      const layout=src.slice(src.indexOf('/* Street layout begin */'),src.indexOf('/* Street layout end */'));
+      const url=URL.createObjectURL(new Blob([
+        'let data,activeMode,settings,cx,cy,scale;const selected=new Set(),vectorSets=new Map(),vectorKey=()=>activeMode,el=id=>settings[id],MAP_LOCK='+MAP_LOCK+';\n',
+        'let base,areas,width,height; const STOP_LINE='+JSON.stringify(STOP_LINE)+',STOP_DOT='+JSON.stringify(STOP_DOT)+',BASE='+JSON.stringify(BASE)+',ROAD_STYLES='+JSON.stringify(ROAD_STYLES)+';',
+        ...[baseLayer,paintLocalBase,paintStopStatus,drawStopFace,paintDirectionArrow,drawTerminalCap,
+          paintPackedDetails,strokePacked,renderZoomBand].map(fn=>fn.toString()),
+        layout,fetchVectorBytes.toString(),buildPath.toString(),savedPath.toString(),
+        transitDetailOpacity.toString(),namesTileInk.toString(),'\n(',streetWorkerLoop.toString(),')();'
+      ],{type:'text/javascript'}));
+      streetWorker=new Worker(url);URL.revokeObjectURL(url);
+      streetWorker.onerror=fail;
+      streetWorker.onmessage=({data:{key,labels,view,ground,lines,error}})=>{
+        if(error){console.warn(error);fail();return;}
+        if(view){
+          streetBusy=false;
+          const duplicate=zoomBands.findIndex(b=>b.z===view.z&&b.key===view.key);
+          if(duplicate>=0){
+            const [old]=zoomBands.splice(duplicate,1);
+            old.ground.close();old.lines.close();
+          }
+          zoomBands.unshift({...view,ground,lines});
+          while(zoomBands.length>bandCapacity(view.w,view.h,view.d)){const old=zoomBands.pop();old.ground.close();old.lines.close();}
+          namesMoving=true;render();
+          return;
+        }
+        streetBusy=false;nameTiles.set(key,new Map(labels));namesMoving=true;render();
+      };
+      streetWorker.postMessage({data:{roads:data.roads,areas:data.areas,streetLabels:data.streetLabels,lg:{edges:data.lg.edges.map(([pts])=>[pts])}}});
+    }
+    const options={};
+    for(const id of ['showStops','showTerminalBadges','showArrows','lanes','showBasemap','veil'])options[id]={checked:el(id).checked,value:el(id).value};
+    streetWorker.postMessage({key,tier,i,j,mode,options,view,payload:mode===streetMode?null:packedVectors[mode]});
+    streetBusy=true;streetMode=mode;
+    return true;
+  }catch{fail();return false;}
+}
 function paintStreetNames(out,pad=0){
   const t=performance.now();
   if(scale<.021||!el('showStreetNames').checked||!data.streetLabels){tierFades.clear();shownTier=null;return false;}
@@ -1199,7 +1274,11 @@ function paintStreetNames(out,pad=0){
     for(const [i,j] of tilesOf(tier)){
       const key=vectorKey()+'|'+tier+'|'+i+'|'+j;
       if(nameTiles.has(key))continue;
-      if(budget>0){budget--;if(nameTile(tier,i,j))continue;}
+      if(budget>0){
+        budget--;
+        if(queueStreetTile(key,tier,i,j))return false;
+        if(nameTile(tier,i,j))continue;
+      }
       all=false;
     }
     return all;
@@ -1217,7 +1296,7 @@ function paintStreetNames(out,pad=0){
     if(next&&scale>next*.8)pending=!ready(tier+1);
     else if(tier&&scale<NAME_TIERS[tier]*1.2)pending=!ready(tier-1);
   }else pending=true;
-  let moving=pending;
+  let moving=pending&&!streetBusy;
   out.save();out.textAlign='center';out.textBaseline='middle';
   for(const [tier,f] of tierFades){
     const close=NAME_TIERS[tier]>=.5;
@@ -1225,7 +1304,7 @@ function paintStreetNames(out,pad=0){
     const step=fadeAt(f,t);
     if(t-f.t0<NAME_FADE)moving=true;
     else if(!f.to){tierFades.delete(tier);continue;}
-    if(step<.01)continue;
+    if(step<.01||scale/NAME_TIERS[tier]>7||scale/NAME_TIERS[tier]<.45)continue;
     // On every step a name keeps its spot on the map and grows with it, as the
     // plates do; at the next step the set is laid anew.
     const ref=NAME_TIERS[tier],grow=scale/ref,seen=new Map();
@@ -3389,13 +3468,158 @@ function savedPath(row){
   return row.path;
 }
 let staticCanvas,staticStamp,panSurface,lineSurface,nameSurface,namesMoving=false;
+function strokePacked(out,rows,near,margin,edge,floor,k){
+  const {paths}=rows.details;
+  out.save();
+  for(const row of rows){
+    const p=paths[row[0]];
+    if(!near(p,margin))continue;
+    const [,w,color,cap,join,dash,clips,blend,rule]=row;
+    const white=color==='#ffffff'||color==='#fff';
+    const mask=white||blend==='destination-out';
+    if(!edge&&mask)continue;
+    const path=savedPath(p);
+    const local=clips.length||dash.length||blend!=='source-over';
+    out.globalAlpha=mask?edge:1;
+    if(local){
+      out.save();
+      for(const [index,how] of clips)if(index>=0)out.clip(savedPath(paths[index]),how);
+      if(dash.length)out.setLineDash(dash);
+      out.globalCompositeOperation=blend;
+    }
+    if(w){
+      out.strokeStyle=color;out.lineWidth=white?Math.hypot(w,floor/k*.8):Math.hypot(w,floor/k);
+      out.lineCap=cap;out.lineJoin=join;out.stroke(path);
+    }else{out.fillStyle=color;out.fill(path,rule);}
+    if(local)out.restore();
+  }
+  out.restore();
+}
+// Project the next zoom bands off the input thread. The streets are a
+// separate vector overlay; only use a band when it covers every device pixel.
+function renderZoomBand(job){
+  const {view,mode}=job;
+  const {w,h,d,z}=view;
+  cx=view.x;cy=view.y;width=w;height=h;scale=z;
+  const surface=new OffscreenCanvas(Math.ceil(w*d),Math.ceil(h*d));
+  const out=surface.getContext('2d');
+  out.scale(d,d);
+  if(!base){base=data.roads.map(lines=>baseLayer(lines));areas=data.areas.map(lines=>baseLayer(lines,true));}
+  paintLocalBase(out);
+  const ground=surface.transferToImageBitmap();
+  const rows=vectorSets.get(mode),k=z/MAP_LOCK,x=cx*MAP_LOCK,y=cy*MAP_LOCK,dx=w/(2*k),dy=h/(2*k);
+  const near=(p,m)=>p&&p[0]<=x+dx+m&&p[2]>=x-dx-m&&p[1]<=y+dy+m&&p[3]>=y-dy-m;
+  const ramp=(lo,hi)=>{const t=Math.max(0,Math.min(1,(z-lo)/(hi-lo)));return t*t*(3-2*t);};
+  const separate=el('lanes').checked;
+  const edge=separate?ramp(.045,.2):ramp(.03,.16);
+  const floor=(separate ? .72 : 1)*(1-ramp(.22,.56))*(.94+.27*ramp(.06,.17));
+  out.setTransform(d*k,0,0,d*k,d*(w/2-x*k),d*(h/2-y*k));
+  strokePacked(out,rows,near,16,edge,floor,k);
+  if(transitDetailOpacity()){
+    out.globalAlpha=.4+.6*ramp(.085,.1);
+    paintPackedDetails(out,rows.details,x,y,dx,dy,k);
+  }
+  const lines=surface.transferToImageBitmap();
+  self.postMessage({view,ground,lines},[ground,lines]);
+}
+const zoomBands=[];
+function bandKey(){
+  return [vectorKey(),el('showStops').checked,el('showArrows').checked,el('showTerminalBadges').checked,
+    el('showBasemap').checked,el('veil').value,ratio].join(':');
+}
+function findBand(key,x,y,z){
+  return zoomBands.find(b=>b.key===key&&z/b.z<=b.d/ratio&&z/b.z>=.68&&
+    transitDetailOpacity(z)===transitDetailOpacity(b.z)&&
+    (Math.abs(x-b.x)+width/(2*z))*b.z<=b.w/2&&
+    (Math.abs(y-b.y)+height/(2*z))*b.z<=b.h/2);
+}
+function bandCapacity(w,h,d){return Math.min(5,Math.floor(23000000/(w*h*d*d)));}
+function warmZoomBands(){
+  if(streetBusy||streetFailed||!staticMode()||!vectorSets.get(vectorKey())||scale<.012)return;
+  const key=bandKey(),goal=wheelTarget||{x:cx,y:cy,z:scale};
+  const margin=Math.min(1.66,Math.sqrt(6200000/(width*height))/ratio);
+  if(margin<1.1)return;
+  const w=Math.floor(width*margin),h=Math.floor(height*margin),d=Math.min(ratio*1.4,Math.sqrt(6200000/(w*h)));
+  if(d<ratio)return;
+  // Align bands with the stop visibility boundary. Prefetch in travel
+  // order, never enqueue a chain of obsolete intermediate wheel positions.
+  const levels=[.012,.021,.036,.062,.104,.18,.31,.535,1,1.75,2.95];
+  const index=levels.findIndex(z=>z*d/ratio>=goal.z);
+  if(index<0)return;
+  const count=bandCapacity(w,h,d);
+  // Retain both directions around the dense city centre. One-way
+  // eviction makes a quick reverse scroll discard the next needed band.
+  const start=Math.max(0,Math.min(levels.length-count,index-(goal.z>scale?1:count-2)));
+  const first=count===5&&index>=2&&index<=6?2:start;
+  const wanted=levels.slice(first,first+count).sort((a,b)=>Math.abs(Math.log(a/goal.z))-Math.abs(Math.log(b/goal.z)));
+  for(const z of wanted){
+    if(!z||zoomBands.some(b=>b.key===key&&b.z===z&&b.w===w&&b.h===h&&
+      Math.abs(b.x-goal.x)*z<width*.24&&Math.abs(b.y-goal.y)*z<height*.24))continue;
+    queueStreetTile(null,0,0,0,{x:goal.x,y:goal.y,z,key,w,h,d});
+    return;
+  }
+}
+function showZoomBand(target){
+  const b=findBand(bandKey(),cx,cy,scale);
+  if(!b)return false;
+  const f=scale/b.z,w=b.w*f,h=b.h*f,x=(b.x-cx)*scale+(width-w)/2,y=(b.y-cy)*scale+(height-h)/2;
+  target.save();target.setTransform(ratio,0,0,ratio,0,0);
+  target.drawImage(b.ground,0,0,b.w*b.d,b.h*b.d,x,y,w,h);
+  namesMoving=paintStreetNames(target);
+  target.drawImage(b.lines,0,0,b.w*b.d,b.h*b.d,x,y,w,h);
+  target.restore();
+  if(namesMoving)render();
+  return true;
+}
+let settledBand=null,lastBandPick=null;
+function stampKey(){return [bandKey(),cx,cy,scale,width,height].join('|');}
+function packedPick(rows,near,detail,k,x,y,dx,dy){
+  const {paths,hits,markers:stops}=rows.details;
+  const pick={ribbons:[],stops:[],routes:[]};
+  for(const [route,id] of rows.details.routes||[]){
+    if(near(paths[id],16))pick.routes.push([route,savedPath(paths[id])]);
+  }
+  for(const h of hits){
+    const [id,trace,w,routes,color,kind,key,terminalName,fill,bounds]=h;
+    if(!near(paths[id],fill?425:10/k)||(!detail&&kind==='Конечная')||
+       (fill&&!el('showTerminalBadges').checked))continue;
+    h.item??={get path(){return savedPath(paths[id]);},width:w,routes,color,kind,key,terminalName,fill,bounds,
+      get trace(){return trace>=0?savedPath(paths[trace]):null;}};
+    pick.ribbons.push(h.item);
+  }
+  if(detail&&el('showStops').checked)for(const item of stops){
+    const [pos,mark,capsule]=item;
+    if(Math.abs(pos[0]*MAP_LOCK-x)>dx+30||Math.abs(pos[1]*MAP_LOCK-y)>dy+30)continue;
+    if(!item.stop){
+      const stop=Object.assign([...pos],{capsule});
+      if(mark)Object.defineProperty(stop,'station',{get(){
+        return item.station??=stationOf(mark).station;
+      }});
+      item.stop=stop;
+    }
+    pick.stops.push(item.stop);
+  }
+  return pick;
+}
 function paintPackedVectors(target){
-  if(!staticMode())return false;
+  if(!staticMode()){lastBandPick=settledBand=null;return false;}
   const rows=vectorSets.get(vectorKey());
   if(!rows)return false;
   const k=scale/MAP_LOCK,x=cx*MAP_LOCK,y=cy*MAP_LOCK;
   const detail=transitDetailOpacity();
   routeShiftX=width/2-x*k;routeShiftY=height/2-y*k;routePreviewScale=k;
+  if((zoomTimer||scale<.5&&settledBand===stampKey())&&showZoomBand(target)){
+    settledBand=stampKey();
+    if(lastBandPick!==settledBand){
+      const {paths}=rows.details,dx=width/(2*k),dy=height/(2*k);
+      const near=(p,m)=>p&&p[0]<=x+dx+m&&p[2]>=x-dx-m&&p[1]<=y+dy+m&&p[3]>=y-dy-m;
+      const pick=packedPick(rows,near,detail,k,x,y,dx,dy);
+      markers=pick.stops;drawnRibbons=pick.ribbons;drawnPaths=pick.routes;stopGrid=null;
+      lastBandPick=settledBand;
+    }
+    return true;
+  }
+  lastBandPick=settledBand=null;
   const stamp=[vectorKey(),scale,width,height,ratio,routeLayerKey(),el('showBasemap').checked,el('showStreetNames').checked,!!zoomTimer,el('veil').value].join(':');
   // Retain a device-pixel surface around the camera. A pan inside this area
   // is one integer-aligned blit. Hit paths remain in world coordinates.
@@ -3417,14 +3641,14 @@ function paintPackedVectors(target){
     const separate=el('lanes').checked;
     const edge=separate?ramp(.045,.20):ramp(.03,.16),floor=(separate ? .72 : 1)*(1-ramp(.22,.56))*(.94+.27*ramp(.06,.17));
     const density=Math.max(ratio,Math.min(2,Math.sqrt(6000000/((width+550)*(height+550)))));
-    const {paths,hits,markers:stops}=rows.details;
+    const {paths}=rows.details;
     const near=(p,m=16)=>p&&p[0]<=x+dx+m&&p[2]>=x-dx-m&&p[1]<=y+dy+m&&p[3]>=y-dy-m;
     // Overscan the route layer. Within the resolution budget, pan and
     // zoom crop it at device resolution. Symbols and text stay vector.
     const cache=staticCanvas.view,relative=cache?scale/cache.z:1;
-    const key=vectorKey(),guard=scale<.16?Math.min(Math.floor(300/ratio),Math.round(Math.max(width,height)*.2)):0;
+    const key=vectorKey(),guard=scale<.6?Math.min(Math.floor(300/ratio),Math.round(Math.max(width,height)*.2)):0;
     const reuse=cache&&cache.key===key&&cache.ratio===ratio&&
-      (relative===1||scale<.12&&cache.z<.12&&relative>=.72&&relative<=1.25&&cache.density>=relative*ratio)&&
+      (relative===1||scale<.6&&cache.z<.6&&relative>=.70&&relative<=1.3&&cache.density>=relative*ratio)&&
       Math.abs((cx-cache.x)*scale)+W/2<=cache.w*relative/2&&
       Math.abs((cy-cache.y)*scale)+H/2<=cache.h*relative/2;
     if(!reuse){
@@ -3435,30 +3659,7 @@ function paintPackedVectors(target){
       const out=staticCanvas.getContext('2d');
       out.setTransform(1,0,0,1,0,0);out.clearRect(0,0,wPx,hPx);
       out.setTransform(density*k,0,0,density*k,density*(tx+guard),density*(ty+guard));
-      out.save();
-      for(const row of rows){
-        const p=paths[row[0]];
-        if(!near(p,guard/k+16))continue;
-        const [,w,color,cap,join,dash,clips,blend,rule]=row;
-        const white=color==='#ffffff'||color==='#fff';
-        const mask=white||blend==='destination-out';
-        if(!edge&&mask)continue;
-        const path=savedPath(p);
-        const local=clips.length||dash.length||blend!=='source-over';
-        out.globalAlpha=mask?edge:1;
-        if(local){
-          out.save();
-          for(const [index,how] of clips)if(index>=0)out.clip(savedPath(paths[index]),how);
-          if(dash.length)out.setLineDash(dash);
-          out.globalCompositeOperation=blend;
-        }
-        if(w){
-          out.strokeStyle=color;out.lineWidth=white?Math.hypot(w,floor/k*.8):Math.hypot(w,floor/k);
-          out.lineCap=cap;out.lineJoin=join;out.stroke(path);
-        }else{out.fillStyle=color;out.fill(path,rule);}
-        if(local)out.restore();
-      }
-      out.restore();
+      strokePacked(out,rows,near,guard/k+16,edge,floor,k);
       staticCanvas.view={key,ratio,density,x:cx,y:cy,z:scale,w,h};
     }
     const pw=Math.round(W*ratio),ph=Math.round(H*ratio);
@@ -3488,31 +3689,7 @@ function paintPackedVectors(target){
     }
     Object.assign(panSurface,{x:cx,y:cy,pad,merged:false});
     staticStamp=stamp;
-    const pick={ribbons:[],stops:[],routes:[]};
-    for(const [route,id] of rows.details.routes||[]){
-      if(near(paths[id],16))pick.routes.push([route,savedPath(paths[id])]);
-    }
-    for(const h of hits){
-      const [id,trace,w,routes,color,kind,key,terminalName,fill,bounds]=h;
-      if(!near(paths[id],fill?425:10/k)||(!detail&&kind==='Конечная')||
-         (fill&&!el('showTerminalBadges').checked))continue;
-      h.item??={get path(){return savedPath(paths[id]);},width:w,routes,color,kind,key,terminalName,fill,bounds,
-        get trace(){return trace>=0?savedPath(paths[trace]):null;}};
-      pick.ribbons.push(h.item);
-    }
-    if(detail&&el('showStops').checked)for(const item of stops){
-      const [pos,mark,capsule]=item;
-      if(Math.abs(pos[0]*MAP_LOCK-x)>dx+30||Math.abs(pos[1]*MAP_LOCK-y)>dy+30)continue;
-      if(!item.stop){
-        const stop=Object.assign([...pos],{capsule});
-        if(mark)Object.defineProperty(stop,'station',{get(){
-          return item.station??=stationOf(mark).station;
-        }});
-        item.stop=stop;
-      }
-      pick.stops.push(item.stop);
-    }
-    staticCanvas.pick=pick;
+    staticCanvas.pick=packedPick(rows,near,detail,k,x,y,dx,dy);
   }
   markers=staticCanvas.pick.stops;drawnRibbons=staticCanvas.pick.ribbons;drawnPaths=staticCanvas.pick.routes;stopGrid=null;
   target.save();target.setTransform(1,0,0,1,0,0);
@@ -3525,7 +3702,7 @@ function paintPackedVectors(target){
     cx=panSurface.x;cy=panSurface.y;
     try{namesMoving=paintStreetNames(names,panSurface.pad);}finally{cx=ox;cy=oy;}
   }
-  if(!zoomTimer&&!namesMoving&&!panSurface.merged){
+  if(!zoomTimer&&!streetBusy&&!namesMoving&&!panSurface.merged){
     const composite=panSurface.getContext('2d');
     composite.save();composite.resetTransform();
     composite.drawImage(nameSurface,0,0);composite.drawImage(lineSurface,0,0);
@@ -3591,7 +3768,9 @@ function renderFrame(t=performance.now()){
       markers=[];drawnRibbons=[];drawnPaths=[];stopGrid=null;
       prepareVectors(vectorKey());return;
     }
+    if(zoomTimer)warmZoomBands();
     draw();
+    warmZoomBands();
     return;
   }
   if(interactiveCamera&&!mapWorker&&!fullTurnbackControl?.checked)startWorker();
