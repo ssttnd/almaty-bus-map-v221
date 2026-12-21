@@ -906,19 +906,11 @@ function paintLocalBase(out,pad=0){
 // Street names: faint, level with their street and right beside it, never on
 // top of anything. They are not pinned to the map: every view picks the spots
 // that are free. Side streets lose their names first on the way out.
-const STREET_NAMES=[ // px, full from this scale
-  ['600 11px',.05],['500 10px',.08],['500 9.5px',.3]
-];
-const STREET_INK='#a09f99',streetWidths=new Map();
+const STREET_NAMES=[[600,.028],[500,.045],[500,.3]];
+const STREET_INK='#747775',streetWidths=new Map();
 let streetSpots,nameGrid;
 const shortStreet=name=>name.replace(/(^|\s)улица(?=\s|$)/i,'$1ул.').replace(/(^|\s)проспект(?=\s|$)/i,'$1пр.')
   .replace(/(^|\s)микрорайон(?=\s|$)/i,'$1мкр.').replace(/(^|\s)переулок(?=\s|$)/i,'$1пер.').replace('автомобильная дорога','дорога');
-// Letters grow a little as the map comes closer, never shrink on the way in.
-function streetFont(level){
-  const [font]=STREET_NAMES[level],px=parseFloat(font.slice(4));
-  const k=Math.min(1.45,Math.max(.9,Math.pow(scale/.3,.3)));
-  return font.slice(0,4)+(px*k).toFixed(2)+'px';
-}
 function streetNameOpacity(level){
   const t=Math.min(1,Math.max(0,(scale/STREET_NAMES[level][1]-.75)/.25));
   return t*t*(3-2*t);
@@ -938,17 +930,19 @@ function busAlong(q){
       }
     }
   }
+  let best=null;
   for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++)
     for(const [a,b,c,d,len,pts] of busCells.get((Math.floor(q.x/100)+i)+','+(Math.floor(q.y/100)+j))||[]){
       if(Math.abs(((c-a)*q.c+(d-b)*q.s)/len)<.9)continue;
       const t=Math.max(0,Math.min(1,((q.x-a)*(c-a)+(q.y-b)*(d-b))/len/len));
-      if(Math.hypot(a+(c-a)*t-q.x,b+(d-b)*t-q.y)>=70)continue;
-      // The name goes along the line itself, at the foot of the street's point.
+      const dist=Math.hypot(a+(c-a)*t-q.x,b+(d-b)*t-q.y);
+      const score=dist+150*(1-Math.abs(((c-a)*q.c+(d-b)*q.s)/len));
+      if(dist>=70||score>=(best?.score??Infinity))continue;
       let u=(c-a)/len,v=(d-b)/len;if(u<0||u===0&&v<0){u=-u;v=-v;}
-      Object.assign(q,{line:pts,dist:Math.hypot(a+(c-a)*t-q.x,b+(d-b)*t-q.y),x:a+(c-a)*t,y:b+(d-b)*t,c:u,s:v,a:Math.atan2(v,u)});
-      return true;
+      best={score,line:pts,dist,x:a+(c-a)*t,y:b+(d-b)*t,c:u,s:v,a:Math.atan2(v,u)};
     }
-  return false;
+  if(best)Object.assign(q,best);
+  return !!best;
 }
 // The straight run of the line under a street's point: from the point both
 // ways while the line keeps its direction, on through junctions where it goes
@@ -1007,8 +1001,8 @@ function straightPiece(q){
   q.seg={mx,my,len,ux,uy,pieces,key:ends.join(',')};
   return q.seg;
 }
-function layStreetNames(W,H,drawLines,details,tier,placed,M,prior=[]){
-  // Where lines, marks and plates are drawn, on a grid of 4 px cells.
+function layStreetNames(W,H,drawLines,details,tier,placed,M){
+  // Where lines, marks and plates are drawn, on a grid of 2 px cells.
   const cell=2,gw=Math.ceil(W/cell),gh=Math.ceil(H/cell);
   nameGrid??=document.createElement('canvas').getContext('2d',{willReadFrequently:true});
   nameGrid.canvas.width=gw;nameGrid.canvas.height=gh;
@@ -1016,6 +1010,7 @@ function layStreetNames(W,H,drawLines,details,tier,placed,M,prior=[]){
   drawLines(nameGrid);
   const px=nameGrid.getImageData(0,0,gw,gh).data,busy=new Uint8Array(gw*gh);
   for(let i=0;i<busy.length;i++){const o=i*4;if(px[o+3]>40&&Math.min(px[o],px[o+1],px[o+2])<215)busy[i]=1;}
+  const lines=busy.slice();
   const block=(l,t,r,b)=>{
     for(let y=Math.max(0,Math.floor(t/cell));y<=Math.min(gh-1,Math.floor(b/cell));y++)
       for(let x=Math.max(0,Math.floor(l/cell));x<=Math.min(gw-1,Math.floor(r/cell));x++)busy[y*gw+x]=2;
@@ -1030,8 +1025,9 @@ function layStreetNames(W,H,drawLines,details,tier,placed,M,prior=[]){
   }
   const screenOf=(wx,wy)=>[(wx-cx)*scale+W/2,(wy-cy)*scale+H/2];
   const sizeOf=q=>{
-    const font=tierFont(q.level,tier),key=font+q.name;
-    if(!streetWidths.has(key)){nameGrid.font=font+' system-ui';streetWidths.set(key,nameGrid.measureText(q.name).width);}
+    const label=streetText(q,tier);
+    const font=tierFont(q.level,tier),key=font+label;
+    if(!streetWidths.has(key)){nameGrid.font=font+' system-ui';streetWidths.set(key,nameGrid.measureText(label).width);}
     return [streetWidths.get(key)/2,parseFloat(font.slice(4))*.5+1];
   };
   const box=(q,x,y,half,tall,grow,visit)=>{
@@ -1043,20 +1039,13 @@ function layStreetNames(W,H,drawLines,details,tier,placed,M,prior=[]){
     return false;
   };
   const byName=new Map();
-  // Names laid before, at a smaller scale of this step, stay where they are.
-  for(const [q,at] of prior){
-    const [half,tall]=sizeOf(q),[ex,ey]=screenOf(at.x,at.y),x=ex+at.nx*(5+tall+.5),y=ey+at.ny*(5+tall+.5);
-    box(q,x,y,half,tall,6,n=>{busy[n]=2;});
-    if(!byName.has(q.key))byName.set(q.key,[]);
-    byName.get(q.key).push([x,y]);
-  }
   // A name stands in the middle of a straight piece of its line between two
   // junctions; the longest pieces are named first, and the same name again
   // only far away. The gap off the bundle's outer edge is the same for all.
-  const ink=(x,y)=>{const i=Math.floor(x/cell),j=Math.floor(y/cell);return i>=0&&j>=0&&i<gw&&j<gh&&busy[j*gw+i];};
+  const ink=(x,y)=>{const i=Math.floor(x/cell),j=Math.floor(y/cell);return i>=0&&j>=0&&i<gw&&j<gh&&lines[j*gw+i];};
   const pieces=new Map();
   for(const q of streetSpots){
-    if(!streetNameOpacity(q.level))continue;
+    if(tier===0?q.level>1:!streetNameOpacity(q.level))continue;
     const seg=straightPiece(q);
     if(!seg)continue;
     const X=(seg.mx-cx)*scale+W/2,Y=(seg.my-cy)*scale+H/2;
@@ -1065,16 +1054,17 @@ function layStreetNames(W,H,drawLines,details,tier,placed,M,prior=[]){
     if(!was||q.dist<was.q.dist-5||Math.abs(q.dist-was.q.dist)<=5&&q.level<was.q.level)pieces.set(key,{q,seg,X,Y});
   }
   const order=[...pieces.values()].sort((a,b)=>a.q.level-b.q.level||b.seg.len-a.seg.len);
-  const apart=400;
+  const apart=nameSpacing(tier);
   for(const {q,seg,X,Y} of order){
+    const axis={c:seg.ux,s:seg.uy};
     const [half,tall]=sizeOf(q);
     // "Above" is the side of the tops of the letters, whatever the tilt.
     const ux=seg.ux,uy=seg.uy,nx=uy,ny=-ux;
-    const reach=6+30*scale;
+    const reach=tier?2+20*scale:1;
     const bundle=along=>{
       const bx=X+ux*along,by=Y+uy*along;let near=null;
       for(let d=0;d<=30&&near===null;d+=1)for(const k of [1,-1])if(ink(bx+nx*d*k,by+ny*d*k)){near=d*k;break;}
-      if(near===null)return null;
+      if(near===null||Math.abs(near)>4+30*scale)return null;
       let lo=near,hi=near;
       for(let gap=0,d=near;d<near+60&&gap<=reach;d+=1){if(ink(bx+nx*d,by+ny*d)){hi=d;gap=0;}else gap++;}
       for(let gap=0,d=near;d>near-60&&gap<=reach;d-=1){if(ink(bx+nx*d,by+ny*d)){lo=d;gap=0;}else gap++;}
@@ -1082,7 +1072,7 @@ function layStreetNames(W,H,drawLines,details,tier,placed,M,prior=[]){
     };
     // The middle of a piece between junctions where the name fits, the one
     // nearest the middle of the run first; further ones only far apart.
-    const strict=tier===NAME_TIERS.length-1,need=(2*half+24)/scale;
+    const strict=tier===NAME_TIERS.length-1,need=(2*half+(strict?24:tier?4:1))/scale;
     let fit=seg.pieces.filter(([,l])=>l>=need);
     if(!strict){
       // Several pieces in a row together, the shortest stretch that holds it.
@@ -1090,26 +1080,36 @@ function layStreetNames(W,H,drawLines,details,tier,placed,M,prior=[]){
       fit=[];
       for(let a=0;a<cuts.length;a++)for(let b=a+1;b<cuts.length;b++)if(cuts[b]-cuts[a]>=need){fit.push([(cuts[a]+cuts[b])/2]);break;}
     }
+    if(!tier&&!fit.length&&seg.len*scale>=half*1.35)fit.push([0]);
     fit.sort((a,b)=>Math.abs(a[0])-Math.abs(b[0]));
+    const choices=[];
     for(const [mid] of fit){
       const along=mid*scale;
-      const marks=[-half,-half/2,0,half/2,half].map(d=>bundle(along+d));
+      const marks=[-half,-half/2,0,half/2,half].map(d=>bundle(along+d*(tier?1:.66)));
       if(marks.some(m=>!m))continue;
-      let spot=null;
+      let best=null;
       for(const k of [1,-1]){
-        const edge=k>0?Math.max(...marks.map(m=>m[1])):Math.min(...marks.map(m=>m[0]));
-        const off=edge+k*(5+tall+.5),x=X+ux*along+nx*off,y=Y+uy*along+ny*off;
-        if(x-half<M||y-half<M||x+half>W-M||y+half>H-M)continue;
+        const edges=marks.map(m=>m[k>0?1:0]).sort((a,b)=>a-b);
+        const edge=strict?edges[k>0?4:0]:edges[2];
+        const off=edge+k*((strict?3:1.5)+tall),x=X+ux*along+nx*off,y=Y+uy*along+ny*off;
+        if(x<M||y<M||x>=W-M||y>=H-M)continue;
         // Close in, nothing under a name. Further out, where the pieces
         // between junctions are short, a name may step over a thin line
         // crossing it, never over a plate, a mark or another name.
-        if(strict){if(box(q,x,y,half,tall,.5,c=>busy[c]))continue;}
-        else{let over=0,all=0;if(box(q,x,y,half,tall,.5,c=>{all++;if(busy[c]===2)return true;if(busy[c])over++;}))continue;if(over>all*.12)continue;}
-        spot={x,y,along,off,edge,k};break;
+        let penalty=0;
+        if(strict){if(box(axis,x,y,half,tall,.5,c=>busy[c]))continue;}
+        else{let over=0,all=0;if(box(axis,x,y,half,tall,.5,c=>{all++;if(busy[c]===2)return true;if(busy[c])over++;}))continue;if(over>all*(tier ? .09 : .16))continue;penalty=over/all*100;}
+        const score=penalty+(k<0?2:0)+Math.abs(edge)*.4+Math.abs(along)*.012;
+        if(!best||score<best.score)best={x,y,along,edge,k,score};
+        if(strict)break;
       }
-      if(!spot)continue;
+      if(best)choices.push(best);
+    }
+    if(!strict)choices.sort((a,b)=>a.score-b.score);
+    for(const spot of choices){
+      if(box(axis,spot.x,spot.y,half,tall,.5,c=>busy[c]===2))continue;
       if(byName.get(q.key)?.some(o=>Math.hypot(o[0]-spot.x,o[1]-spot.y)<apart))continue;
-      box(q,spot.x,spot.y,half,tall,6,c=>{busy[c]=2;});
+      box(axis,spot.x,spot.y,half,tall,tier?6:2,c=>{busy[c]=2;});
       (placed.get(q)??placed.set(q,[]).get(q)).push({x:seg.mx+(ux*spot.along+nx*spot.edge)/scale,y:seg.my+(uy*spot.along+ny*spot.edge)/scale,nx:nx*spot.k,ny:ny*spot.k,a:Math.atan2(uy,ux)});
       if(!byName.has(q.key))byName.set(q.key,[]);
       byName.get(q.key).push([spot.x,spot.y]);
@@ -1117,54 +1117,35 @@ function layStreetNames(W,H,drawLines,details,tier,placed,M,prior=[]){
   }
   return placed;
 }
-// The size changes in steps of the scale; between steps a name keeps its size
-// and its place on the map. At a step the old set fades out and the new one in.
-// From .5 on in one set, sized as the names on the plates (6.04 px at
-// MAP_LOCK) and growing with the map just as they do; further out, steps of x1.7.
-const NAME_TIERS=[.5/16,.5/8,.5/4,.5/2,.5],PLATE_NAME_PX=6.04,NAME_FADE=280,namesAt=new Map(),tierFades=new Map();
+// Repeat the close view (.5 to 3) at equal logarithmic intervals.
+// Measure at each lower bound, then transform the entire label with the map.
+// Overview stops at city scale. Below .035 the last layout simply fades.
+const NAME_TIERS=[.035,.5/6,.5],PLATE_NAME_PX=6.04,NAME_FADE=240,tierFades=new Map();
 let shownTier=null;
-function nameTier(){let t=0;for(let i=0;i<NAME_TIERS.length;i++)if(scale>=NAME_TIERS[i]*.999)t=i;return t;}
-// Every step starts as the top one does at .5: letters the size of the names
-// on the plates there, laid out for that start, then growing with the map.
-// On every step the letters are as large as the names on the plates at that
-// scale and grow with the map as they do, so a step changes only the spots.
-function tierFont(level,tier){
-  return STREET_NAMES[level][0].slice(0,4)+(PLATE_NAME_PX*NAME_TIERS[tier]/MAP_LOCK).toFixed(2)+'px';
+function nameTier(){let t=0;for(let i=1;i<NAME_TIERS.length;i++)if(scale>=NAME_TIERS[i])t=i;return t;}
+function streetText(q,tier){
+  return tier===2?q.name:q.name.replace(/^(ул|пр|пер)\.\s+/i,'');
 }
+function tierFont(level,tier){
+  return STREET_NAMES[level][0]+' '+(PLATE_NAME_PX*.5/MAP_LOCK).toFixed(2)+'px';
+}
+const nameSpacing=tier=>tier===2?400:tier===1?150:145;
 const fadeAt=(f,t)=>f.from+(f.to-f.from)*Math.min(1,(t-f.t0)/NAME_FADE);
 // Names are laid once per piece of the map and per step of the scale, in map
 // coordinates, as plates and arrows are: whatever the view, a piece gets the
 // same names on the same spots. Within a step the letters grow and shrink with
 // the map; at the next step the old set fades out and the next one in.
 const NAME_TILE=1024,NAME_MARGIN=170,nameTiles=new Map();
-// A step below .5 spans x6 of the scale. Its names are laid at its start;
-// at x2 and x4 more are laid in the room that opened, around the ones there.
-const subsOf=tier=>1;
-const subRef=(tier,sub)=>NAME_TIERS[tier]*2**sub;
-function tileRange(ref,x0,y0,x1,y1){
-  const side=NAME_TILE/ref,list=[];
-  for(let j=Math.floor(y0/side);j<=Math.floor(y1/side);j++)for(let i=Math.floor(x0/side);i<=Math.floor(x1/side);i++)list.push([i,j]);
-  return list;
-}
-function nameTile(tier,i,j,sub=0){
-  const vk=vectorKey(),key=vk+'|'+tier+'|'+sub+'|'+i+'|'+j;
+function nameTile(tier,i,j){
+  const key=vectorKey()+'|'+tier+'|'+i+'|'+j;
   if(nameTiles.has(key))return nameTiles.get(key);
-  const ref=subRef(tier,sub),side=NAME_TILE/ref,W=NAME_TILE+2*NAME_MARGIN;
-  const prior=[];
-  for(let k=0;k<sub;k++){
-    const m=NAME_MARGIN/ref+600/subRef(tier,k);
-    for(const [a,b] of tileRange(subRef(tier,k),i*side-m,j*side-m,(i+1)*side+m,(j+1)*side+m)){
-      const got=nameTile(tier,a,b,k);
-      if(!got)return null;
-      for(const [q,spots] of got)if(spots)for(const at of spots)prior.push([q,at]);
-    }
-  }
+  const ref=NAME_TIERS[tier],side=NAME_TILE/ref,W=NAME_TILE+2*NAME_MARGIN;
   const keep=[cx,cy,scale];
   cx=(i+.5)*side;cy=(j+.5)*side;scale=ref;
   let placed=null;
   try{
     const marks=[];let drawn=false;
-    const found=layStreetNames(W,W,g=>{drawn=namesTileInk(g,W,W,marks);},marks,tier,new Map(),NAME_MARGIN,prior);
+    const found=layStreetNames(W,W,g=>{drawn=namesTileInk(g,W,W,marks);},marks,tier,new Map(),NAME_MARGIN);
     if(drawn)placed=found;
   }finally{[cx,cy,scale]=keep;}
   if(placed)nameTiles.set(key,placed);
@@ -1172,10 +1153,10 @@ function nameTile(tier,i,j,sub=0){
 }
 function paintStreetNames(out,pad=0){
   const t=performance.now();
-  if(!el('showStreetNames').checked||!data.streetLabels){tierFades.clear();shownTier=null;return false;}
+  if(scale<.021||!el('showStreetNames').checked||!data.streetLabels){tierFades.clear();shownTier=null;return false;}
   const W=width+2*pad,H=height+2*pad;
-  const tilesOf=(tier,sub=0)=>{
-    const ref=subRef(tier,sub),side=NAME_TILE/ref,m=300/ref;
+  const tilesOf=tier=>{
+    const ref=NAME_TIERS[tier],side=NAME_TILE/ref,m=300/ref;
     const i0=Math.floor((cx-W/2/scale-m)/side),i1=Math.floor((cx+W/2/scale+m)/side);
     const j0=Math.floor((cy-H/2/scale-m)/side),j1=Math.floor((cy+H/2/scale+m)/side);
     const list=[];for(let j=j0;j<=j1;j++)for(let i=i0;i<=i1;i++)list.push([i,j]);
@@ -1187,22 +1168,26 @@ function paintStreetNames(out,pad=0){
   const ready=tier=>{
     let all=true;
     for(const [i,j] of tilesOf(tier)){
-      const key=vectorKey()+'|'+tier+'|0|'+i+'|'+j;
+      const key=vectorKey()+'|'+tier+'|'+i+'|'+j;
       if(nameTiles.has(key))continue;
       if(budget>0){budget--;if(nameTile(tier,i,j))continue;}
       all=false;
     }
     return all;
   };
-  const tier=nameTier();
-  if(tier!==shownTier){
-    if(ready(tier)){
+  const tier=nameTier(),next=NAME_TIERS[tier+1];
+  // Prewarm nearby levels, but finish a fade even if the wheel stops at
+  // the boundary. Leaving both sets visible would double the lettering.
+  if(ready(tier)){
+    if(shownTier!==tier){
       for(const f of tierFades.values())if(f.to)Object.assign(f,{from:fadeAt(f,t),to:0,t0:t});
       const f=tierFades.get(tier);
       tierFades.set(tier,{from:f?fadeAt(f,t):0,to:1,t0:t});
       shownTier=tier;
-    }else pending=true;
-  }else if(!ready(tier))pending=true;
+    }
+    if(next&&scale>next*.8)pending=!ready(tier+1);
+    else if(tier&&scale<NAME_TIERS[tier]*1.2)pending=!ready(tier-1);
+  }else pending=true;
   let moving=pending;
   out.save();out.textAlign='center';out.textBaseline='middle';out.fillStyle=STREET_INK;
   for(const [tier,f] of tierFades){
@@ -1213,14 +1198,9 @@ function paintStreetNames(out,pad=0){
     // On every step a name keeps its spot on the map and grows with it, as the
     // plates do; at the next step the set is laid anew.
     const ref=NAME_TIERS[tier],grow=scale/ref,seen=new Map();
-    for(let sub=0;sub<subsOf(tier);sub++){
-    // The names of x2 and x4 come in as the map grows past those scales.
-    const at2=subRef(tier,sub),rise=sub?Math.min(1,Math.max(0,(scale/at2-.92)/.12)):1;
-    if(rise<=0)continue;
-    const apart=400/at2;
-    for(const [i,j] of tilesOf(tier,sub)){
-      const key=vectorKey()+'|'+tier+'|'+sub+'|'+i+'|'+j;
-      if(sub&&!nameTiles.has(key)){if(budget>0){budget--;nameTile(tier,i,j,sub);}if(!nameTiles.has(key)){moving=true;continue;}}
+    const apart=nameSpacing(tier)/ref;
+    for(const [i,j] of tilesOf(tier)){
+      const key=vectorKey()+'|'+tier+'|'+i+'|'+j;
       const placed=nameTiles.get(key);
       if(!placed)continue;
       for(const [q,spots] of placed)if(spots)for(const at of spots){
@@ -1228,16 +1208,17 @@ function paintStreetNames(out,pad=0){
         const same=seen.get(q.key);
         if(same?.some(o=>Math.hypot(o[0]-at.x,o[1]-at.y)<apart))continue;
         if(same)same.push([at.x,at.y]);else seen.set(q.key,[[at.x,at.y]]);
-        const font=tierFont(q.level,tier),px=parseFloat(font.slice(4))*grow,lift=3+px*.5+1;
+        const font=tierFont(q.level,tier),px=parseFloat(font.slice(4))*grow,lift=(tier===2?4:2.5)*grow+px*.5;
         const x=(at.x-cx)*scale+W/2+at.nx*lift,y=(at.y-cy)*scale+H/2+at.ny*lift;
         if(x< -150||y< -150||x>W+150||y>H+150)continue;
-        const alpha=streetNameOpacity(q.level)*step*rise*rise*(3-2*rise);
+        const alpha=streetNameOpacity(q.level)*step;
         if(alpha<.01)continue;
         out.save();out.translate(x,y);out.rotate(at.a);out.globalAlpha=alpha;
         out.font=font.slice(0,4)+px.toFixed(2)+'px system-ui';
-        out.fillText(q.name,0,0);out.restore();
+        out.lineJoin='round';out.strokeStyle='rgba(249,249,246,.92)';
+        out.lineWidth=Math.max(1.5,px*.16);out.strokeText(streetText(q,tier),0,0);
+        out.fillText(streetText(q,tier),0,0);out.restore();
       }
-    }
     }
   }
   out.restore();
