@@ -1121,14 +1121,14 @@ function layStreetNames(W,H,drawLines,details,tier,placed,M){
 // ends at the same type size as every previous one.
 const NAME_STEP=Math.sqrt(6);
 const NAME_TIERS=Array.from({length:5},(_,i)=>.5*NAME_STEP**(i-3));
-const PLATE_NAME_PX=6.04,NAME_FADE=240,tierFades=new Map();
+const STREET_BASE_PX=6.5,NAME_FADE=240,tierFades=new Map();
 let shownTier=null;
 function nameTier(){let t=0;for(let i=1;i<NAME_TIERS.length;i++)if(scale>=NAME_TIERS[i]-1e-10)t=i;return t;}
 function streetText(q,tier){
   return NAME_TIERS[tier]>=.5?q.name:q.name.replace(/^(ул|пр|пер)\.\s+/i,'');
 }
 function tierFont(level,tier){
-  return STREET_NAMES[level][0]+' '+(PLATE_NAME_PX*.5/MAP_LOCK).toFixed(2)+'px';
+  return STREET_NAMES[level][0]+' '+STREET_BASE_PX+'px';
 }
 const nameSpacing=tier=>NAME_TIERS[tier]>=.5?400:tier?150:145;
 const fadeAt=(f,t)=>f.from+(f.to-f.from)*Math.min(1,(t-f.t0)/NAME_FADE);
