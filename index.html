@@ -907,7 +907,8 @@ function paintLocalBase(out,pad=0){
 // top of anything. They are not pinned to the map: every view picks the spots
 // that are free. Side streets lose their names first on the way out.
 const STREET_NAMES=[[500,.028],[400,.045],[400,.3]];
-const STREET_INK='#808586',streetWidths=new Map();
+const streetFamily=tier=>NAME_TIERS[tier]>=.5?' system-ui':' Arial, "Liberation Sans", sans-serif';
+const STREET_INK='#747c7e',streetWidths=new Map();
 let streetSpots,nameGrid;
 const shortStreet=name=>name.replace(/(^|\s)улица(?=\s|$)/i,'$1ул.').replace(/(^|\s)проспект(?=\s|$)/i,'$1пр.')
   .replace(/(^|\s)микрорайон(?=\s|$)/i,'$1мкр.').replace(/(^|\s)переулок(?=\s|$)/i,'$1пер.').replace('автомобильная дорога','дорога');
@@ -1002,8 +1003,8 @@ function straightPiece(q){
   return q.seg;
 }
 function layStreetNames(W,H,drawLines,details,tier,placed,M){
-  // Where lines, marks and plates are drawn, on a grid of 2 px cells.
-  const cell=2,gw=Math.ceil(W/cell),gh=Math.ceil(H/cell);
+  // Where lines, marks and plates are drawn, with finer sampling for thin overview lines.
+  const cell=NAME_TIERS[tier]<.08?1:2,gw=Math.ceil(W/cell),gh=Math.ceil(H/cell);
   nameGrid??=document.createElement('canvas').getContext('2d',{willReadFrequently:true});
   nameGrid.canvas.width=gw;nameGrid.canvas.height=gh;
   nameGrid.setTransform(gw/W,0,0,gh/H,0,0);
@@ -1027,8 +1028,8 @@ function layStreetNames(W,H,drawLines,details,tier,placed,M){
   const sizeOf=q=>{
     const label=streetText(q,tier);
     const font=tierFont(q.level,tier),key=font+label;
-    if(!streetWidths.has(key)){nameGrid.font=font+' system-ui';streetWidths.set(key,nameGrid.measureText(label).width);}
-    return [streetWidths.get(key)/2,parseFloat(font.slice(4))*.5+1];
+    if(!streetWidths.has(key)){nameGrid.font=font+streetFamily(tier);streetWidths.set(key,nameGrid.measureText(label).width);}
+    return [streetWidths.get(key)/2,parseFloat(font.slice(4))*.5+(NAME_TIERS[tier]>=.5?1:0)];
   };
   const box=(q,x,y,half,tall,grow,visit)=>{
     for(let u=-half-grow;u<=half+grow;u+=2)for(let v=-tall-grow;v<=tall+grow;v+=1.5){
@@ -1081,6 +1082,15 @@ function layStreetNames(W,H,drawLines,details,tier,placed,M){
       for(let a=0;a<cuts.length;a++)for(let b=a+1;b<cuts.length;b++)if(cuts[b]-cuts[a]>=need){fit.push([(cuts[a]+cuts[b])/2]);break;}
     }
     if(!tier&&!fit.length&&seg.len*scale>=half*1.35)fit.push([0]);
+    // A crossing can block the midpoint. Try nearby positions on the
+    // same straight run, keeping the full label inside its ends.
+    if(!strict&&q.level<=1){
+      const room=seg.len*scale/2-half-1;
+      for(let d=0;d<=Math.min(room,half*2);d+=Math.max(3,half/3)){
+        fit.push([d/scale]);
+        if(d)fit.push([-d/scale]);
+      }
+    }
     fit.sort((a,b)=>Math.abs(a[0])-Math.abs(b[0]));
     const choices=[];
     for(const [mid] of fit){
@@ -1088,15 +1098,16 @@ function layStreetNames(W,H,drawLines,details,tier,placed,M){
       const marks=[-half,-half/2,0,half/2,half].map(d=>bundle(along+d*(tier?1:.66)));
       if(marks.some(m=>!m))continue;
       let best=null;
-      for(const k of [1,-1]){
+      for(const k of (strict?[1,-1]:[1,-1,2,-2,3,-3])){
         const edges=marks.map(m=>m[k>0?1:0]).sort((a,b)=>a-b);
         const edge=strict?edges[k>0?4:0]:edges[2];
-        const off=edge+k*((strict?3:1.5)+tall),x=X+ux*along+nx*off,y=Y+uy*along+ny*off;
+        const side=Math.sign(k),extra=(Math.abs(k)-1)*1.5;
+        const off=edge+side*((strict?3:1)+tall+extra),x=X+ux*along+nx*off,y=Y+uy*along+ny*off;
         if(x<M||y<M||x>=W-M||y>=H-M)continue;
         // Keep the entire text clear of crossing lines, even at city scale.
-        if(box(axis,x,y,half,tall,.5,c=>busy[c]))continue;
-        const score=(k<0?2:0)+Math.abs(edge)*.4+Math.abs(along)*.012;
-        if(!best||score<best.score)best={x,y,along,edge,k,score};
+        if(box(axis,x,y,half,tall,strict ? .5 : 0,c=>busy[c]))continue;
+        const score=extra*4+(k<0?2:0)+Math.abs(edge)*.4+Math.abs(along)*.012;
+        if(!best||score<best.score)best={x,y,along,edge:edge+side*extra,k:side,score};
         if(strict)break;
       }
       if(best)choices.push(best);
@@ -1114,9 +1125,9 @@ function layStreetNames(W,H,drawLines,details,tier,placed,M){
   return placed;
 }
 // Keep the original plate-sized close layout intact from .5 to 3.
-const NAME_STEP=Math.sqrt(6),PLATE_NAME_PX=6.04;
-const NAME_TIERS=[.5/NAME_STEP**3,.5/6,.5/NAME_STEP,.5];
-const STREET_BASE_PX=5.2,NAME_FADE=240,tierFades=new Map();
+const PLATE_NAME_PX=6.04;
+const NAME_TIERS=[.5/Math.sqrt(6)**3,.055,.083,.135,.21,.32,.5];
+const STREET_BASE_PX=6.1,NAME_FADE=240,tierFades=new Map();
 let shownTier=null;
 function nameTier(){let t=0;for(let i=1;i<NAME_TIERS.length;i++)if(scale>=NAME_TIERS[i]-1e-10)t=i;return t;}
 function streetText(q,tier){
@@ -1124,7 +1135,7 @@ function streetText(q,tier){
 }
 function tierFont(level,tier){
   if(NAME_TIERS[tier]>=.5)return (level===0?600:500)+' '+(PLATE_NAME_PX*.5/MAP_LOCK).toFixed(2)+'px';
-  return STREET_NAMES[level][0]+' '+STREET_BASE_PX+'px';
+  return STREET_NAMES[level][0]+' '+(tier===0?5.2:STREET_BASE_PX)+'px';
 }
 const nameSpacing=tier=>NAME_TIERS[tier]>=.5?400:tier?175:165;
 const fadeAt=(f,t)=>f.from+(f.to-f.from)*Math.min(1,(t-f.t0)/NAME_FADE);
@@ -1207,13 +1218,13 @@ function paintStreetNames(out,pad=0){
         const same=seen.get(q.key);
         if(same?.some(o=>Math.hypot(o[0]-at.x,o[1]-at.y)<apart))continue;
         if(same)same.push([at.x,at.y]);else seen.set(q.key,[[at.x,at.y]]);
-        const font=tierFont(q.level,tier),px=parseFloat(font.slice(4))*grow,lift=(NAME_TIERS[tier]>=.5?4:2.5)*grow+px*.5;
+        const font=tierFont(q.level,tier),px=parseFloat(font.slice(4))*grow,lift=(NAME_TIERS[tier]>=.5?4:1)*grow+px*.5;
         const x=(at.x-cx)*scale+W/2+at.nx*lift,y=(at.y-cy)*scale+H/2+at.ny*lift;
         if(x< -150||y< -150||x>W+150||y>H+150)continue;
         const alpha=streetNameOpacity(q.level)*step;
         if(alpha<.01)continue;
         out.save();out.translate(x,y);out.rotate(at.a);out.globalAlpha=alpha;
-        out.font=font.slice(0,4)+px.toFixed(2)+'px system-ui';
+        out.font=font.slice(0,4)+px.toFixed(2)+'px'+streetFamily(tier);
         out.lineJoin='round';out.strokeStyle='rgba(249,249,246,.92)';
         out.lineWidth=close?Math.max(1.5,px*.16):Math.max(1,px*.13);out.strokeText(streetText(q,tier),0,0);
         out.fillText(streetText(q,tier),0,0);out.restore();
