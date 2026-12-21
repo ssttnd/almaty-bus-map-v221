@@ -1072,7 +1072,7 @@ function layStreetNames(W,H,drawLines,details,tier,placed,M){
     };
     // The middle of a piece between junctions where the name fits, the one
     // nearest the middle of the run first; further ones only far apart.
-    const strict=tier===NAME_TIERS.length-1,need=(2*half+(strict?24:tier?4:1))/scale;
+    const strict=NAME_TIERS[tier]>=.5,need=(2*half+(strict?24:tier?4:1))/scale;
     let fit=seg.pieces.filter(([,l])=>l>=need);
     if(!strict){
       // Several pieces in a row together, the shortest stretch that holds it.
@@ -1117,19 +1117,20 @@ function layStreetNames(W,H,drawLines,details,tier,placed,M){
   }
   return placed;
 }
-// Split the middle range evenly in log space, keeping street text below 22 px until .5.
-// Measure at each lower bound, then transform the entire label with the map.
-// Overview stops at city scale. Below .035 the last layout simply fades.
-const NAME_TIERS=[.035,.5/6,.5/Math.sqrt(6),.5],PLATE_NAME_PX=6.04,NAME_FADE=240,tierFades=new Map();
+// Equal wheel intervals. At the closest zoom (3) the last interval
+// ends at the same type size as every previous one.
+const NAME_STEP=Math.sqrt(6);
+const NAME_TIERS=Array.from({length:5},(_,i)=>.5*NAME_STEP**(i-3));
+const PLATE_NAME_PX=6.04,NAME_FADE=240,tierFades=new Map();
 let shownTier=null;
-function nameTier(){let t=0;for(let i=1;i<NAME_TIERS.length;i++)if(scale>=NAME_TIERS[i])t=i;return t;}
+function nameTier(){let t=0;for(let i=1;i<NAME_TIERS.length;i++)if(scale>=NAME_TIERS[i]-1e-10)t=i;return t;}
 function streetText(q,tier){
-  return tier===NAME_TIERS.length-1?q.name:q.name.replace(/^(ул|пр|пер)\.\s+/i,'');
+  return NAME_TIERS[tier]>=.5?q.name:q.name.replace(/^(ул|пр|пер)\.\s+/i,'');
 }
 function tierFont(level,tier){
   return STREET_NAMES[level][0]+' '+(PLATE_NAME_PX*.5/MAP_LOCK).toFixed(2)+'px';
 }
-const nameSpacing=tier=>tier===NAME_TIERS.length-1?400:tier?150:145;
+const nameSpacing=tier=>NAME_TIERS[tier]>=.5?400:tier?150:145;
 const fadeAt=(f,t)=>f.from+(f.to-f.from)*Math.min(1,(t-f.t0)/NAME_FADE);
 // Names are laid once per piece of the map and per step of the scale, in map
 // coordinates, as plates and arrows are: whatever the view, a piece gets the
@@ -1208,7 +1209,7 @@ function paintStreetNames(out,pad=0){
         const same=seen.get(q.key);
         if(same?.some(o=>Math.hypot(o[0]-at.x,o[1]-at.y)<apart))continue;
         if(same)same.push([at.x,at.y]);else seen.set(q.key,[[at.x,at.y]]);
-        const font=tierFont(q.level,tier),px=parseFloat(font.slice(4))*grow,lift=(tier===NAME_TIERS.length-1?4:2.5)*grow+px*.5;
+        const font=tierFont(q.level,tier),px=parseFloat(font.slice(4))*grow,lift=(NAME_TIERS[tier]>=.5?4:2.5)*grow+px*.5;
         const x=(at.x-cx)*scale+W/2+at.nx*lift,y=(at.y-cy)*scale+H/2+at.ny*lift;
         if(x< -150||y< -150||x>W+150||y>H+150)continue;
         const alpha=streetNameOpacity(q.level)*step;
