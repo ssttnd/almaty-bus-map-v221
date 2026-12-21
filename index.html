@@ -906,8 +906,8 @@ function paintLocalBase(out,pad=0){
 // Street names: faint, level with their street and right beside it, never on
 // top of anything. They are not pinned to the map: every view picks the spots
 // that are free. Side streets lose their names first on the way out.
-const STREET_NAMES=[[600,.028],[500,.045],[500,.3]];
-const STREET_INK='#747775',streetWidths=new Map();
+const STREET_NAMES=[[500,.028],[400,.045],[400,.3]];
+const STREET_INK='#808586',streetWidths=new Map();
 let streetSpots,nameGrid;
 const shortStreet=name=>name.replace(/(^|\s)улица(?=\s|$)/i,'$1ул.').replace(/(^|\s)проспект(?=\s|$)/i,'$1пр.')
   .replace(/(^|\s)микрорайон(?=\s|$)/i,'$1мкр.').replace(/(^|\s)переулок(?=\s|$)/i,'$1пер.').replace('автомобильная дорога','дорога');
@@ -1093,13 +1093,9 @@ function layStreetNames(W,H,drawLines,details,tier,placed,M){
         const edge=strict?edges[k>0?4:0]:edges[2];
         const off=edge+k*((strict?3:1.5)+tall),x=X+ux*along+nx*off,y=Y+uy*along+ny*off;
         if(x<M||y<M||x>=W-M||y>=H-M)continue;
-        // Close in, nothing under a name. Further out, where the pieces
-        // between junctions are short, a name may step over a thin line
-        // crossing it, never over a plate, a mark or another name.
-        let penalty=0;
-        if(strict){if(box(axis,x,y,half,tall,.5,c=>busy[c]))continue;}
-        else{let over=0,all=0;if(box(axis,x,y,half,tall,.5,c=>{all++;if(busy[c]===2)return true;if(busy[c])over++;}))continue;if(over>all*(tier ? .09 : .16))continue;penalty=over/all*100;}
-        const score=penalty+(k<0?2:0)+Math.abs(edge)*.4+Math.abs(along)*.012;
+        // Keep the entire text clear of crossing lines, even at city scale.
+        if(box(axis,x,y,half,tall,.5,c=>busy[c]))continue;
+        const score=(k<0?2:0)+Math.abs(edge)*.4+Math.abs(along)*.012;
         if(!best||score<best.score)best={x,y,along,edge,k,score};
         if(strict)break;
       }
@@ -1109,7 +1105,7 @@ function layStreetNames(W,H,drawLines,details,tier,placed,M){
     for(const spot of choices){
       if(box(axis,spot.x,spot.y,half,tall,.5,c=>busy[c]===2))continue;
       if(byName.get(q.key)?.some(o=>Math.hypot(o[0]-spot.x,o[1]-spot.y)<apart))continue;
-      box(axis,spot.x,spot.y,half,tall,tier?6:2,c=>{busy[c]=2;});
+      box(axis,spot.x,spot.y,half,tall,strict?6:tier?7:5,c=>{busy[c]=2;});
       (placed.get(q)??placed.set(q,[]).get(q)).push({x:seg.mx+(ux*spot.along+nx*spot.edge)/scale,y:seg.my+(uy*spot.along+ny*spot.edge)/scale,nx:nx*spot.k,ny:ny*spot.k,a:Math.atan2(uy,ux)});
       if(!byName.has(q.key))byName.set(q.key,[]);
       byName.get(q.key).push([spot.x,spot.y]);
@@ -1117,20 +1113,20 @@ function layStreetNames(W,H,drawLines,details,tier,placed,M){
   }
   return placed;
 }
-// Equal wheel intervals. At the closest zoom (3) the last interval
-// ends at the same type size as every previous one.
-const NAME_STEP=Math.sqrt(6);
-const NAME_TIERS=Array.from({length:5},(_,i)=>.5*NAME_STEP**(i-3));
-const STREET_BASE_PX=6.5,NAME_FADE=240,tierFades=new Map();
+// Keep the original plate-sized close layout intact from .5 to 3.
+const NAME_STEP=Math.sqrt(6),PLATE_NAME_PX=6.04;
+const NAME_TIERS=[.5/NAME_STEP**3,.5/6,.5/NAME_STEP,.5];
+const STREET_BASE_PX=5.2,NAME_FADE=240,tierFades=new Map();
 let shownTier=null;
 function nameTier(){let t=0;for(let i=1;i<NAME_TIERS.length;i++)if(scale>=NAME_TIERS[i]-1e-10)t=i;return t;}
 function streetText(q,tier){
   return NAME_TIERS[tier]>=.5?q.name:q.name.replace(/^(ул|пр|пер)\.\s+/i,'');
 }
 function tierFont(level,tier){
+  if(NAME_TIERS[tier]>=.5)return (level===0?600:500)+' '+(PLATE_NAME_PX*.5/MAP_LOCK).toFixed(2)+'px';
   return STREET_NAMES[level][0]+' '+STREET_BASE_PX+'px';
 }
-const nameSpacing=tier=>NAME_TIERS[tier]>=.5?400:tier?150:145;
+const nameSpacing=tier=>NAME_TIERS[tier]>=.5?400:tier?175:165;
 const fadeAt=(f,t)=>f.from+(f.to-f.from)*Math.min(1,(t-f.t0)/NAME_FADE);
 // Names are laid once per piece of the map and per step of the scale, in map
 // coordinates, as plates and arrows are: whatever the view, a piece gets the
@@ -1190,8 +1186,10 @@ function paintStreetNames(out,pad=0){
     else if(tier&&scale<NAME_TIERS[tier]*1.2)pending=!ready(tier-1);
   }else pending=true;
   let moving=pending;
-  out.save();out.textAlign='center';out.textBaseline='middle';out.fillStyle=STREET_INK;
+  out.save();out.textAlign='center';out.textBaseline='middle';
   for(const [tier,f] of tierFades){
+    const close=NAME_TIERS[tier]>=.5;
+    out.fillStyle=close?'#747775':STREET_INK;
     const step=fadeAt(f,t);
     if(t-f.t0<NAME_FADE)moving=true;
     else if(!f.to){tierFades.delete(tier);continue;}
@@ -1217,7 +1215,7 @@ function paintStreetNames(out,pad=0){
         out.save();out.translate(x,y);out.rotate(at.a);out.globalAlpha=alpha;
         out.font=font.slice(0,4)+px.toFixed(2)+'px system-ui';
         out.lineJoin='round';out.strokeStyle='rgba(249,249,246,.92)';
-        out.lineWidth=Math.max(1.5,px*.16);out.strokeText(streetText(q,tier),0,0);
+        out.lineWidth=close?Math.max(1.5,px*.16):Math.max(1,px*.13);out.strokeText(streetText(q,tier),0,0);
         out.fillText(streetText(q,tier),0,0);out.restore();
       }
     }
